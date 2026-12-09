@@ -65,7 +65,10 @@ for code in i18n.CODES:
     check("%s: render button" % code, panel.render_btn.text() == render_txt)
     labels = [w.text() for w in panel.findChildren(QtWidgets.QLabel)]
     check("%s: step title" % code, style_title in labels)
-    check("%s: language picker shows it" % code, panel.lang_combo.currentData() == code)
+    lit = panel.lang_group.checkedButton()
+    check("%s: language bar lights it" % code, lit is not None and lit.property("lang") == code)
+    check("%s: language bar at the top" % code, panel.lang_bar.isVisibleTo(panel)
+          and ui.LANGUAGE_LABEL in [w.text() for w in panel.lang_bar.findChildren(QtWidgets.QLabel)])
     check("%s: style card name" % code, panel.style_buttons["pop"].text() == i18n.tr("Pop-Art Comic"))
     summaries = [i18n.tr("%d problem(s) to fix before rendering").split("%d")[-1], i18n.tr("Ready to render"),
                  i18n.tr("Ready — %d note(s)").split("%d")[-1]]

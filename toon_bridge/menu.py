@@ -84,7 +84,12 @@ def set_language(code):
         p, busy = None, False
     if busy:
         p.status(tr("Wait for the render to finish before changing the language."))
-        p.lang_combo.setCurrentIndex(max(0, p.lang_combo.findData(i18n.language())))
+        ui.show_language(p.lang_group)
+        try:
+            if look_editor.editor() is not None:
+                ui.show_language(look_editor.editor().lang_group)
+        except RuntimeError:
+            pass
         return False
     i18n.set_language(code)
     if cmds.menu(MENU, exists=True):

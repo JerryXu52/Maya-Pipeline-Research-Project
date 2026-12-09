@@ -455,9 +455,18 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         os.makedirs(WORK, exist_ok=True)
         self._load()
 
-        root = QtWidgets.QHBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 10)
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(10, 10, 10, 10)
+        outer.setSpacing(8)
+        from .ui import language_bar
+        bar_row = QtWidgets.QHBoxLayout()
+        bar_row.addStretch(1)
+        self.lang_bar, self.lang_group = language_bar(self.switch_language)
+        bar_row.addWidget(self.lang_bar)
+        outer.addLayout(bar_row)
+        root = QtWidgets.QHBoxLayout()
         root.setSpacing(10)
+        outer.addLayout(root, 1)
         root.addWidget(self._build_library(), 0)
         from .graph_editor import GraphView, NodeInspector
         mid = QtWidgets.QVBoxLayout()
@@ -536,6 +545,10 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
 
     def look(self):
         return self.looks[self.name]
+
+    def switch_language(self, code):
+        from . import menu
+        return menu.set_language(code)
 
     def editor_state(self):
         """Unsaved edits and what is on screen, to rebuild the window (e.g. in another language)."""

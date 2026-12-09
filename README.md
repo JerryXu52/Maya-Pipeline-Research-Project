@@ -105,7 +105,8 @@ in Blender's own node editor, edit `blender/look_library.blend` and tick
 
 ### Languages: English, 简体中文, Español
 
-Pick the language in the dropdown at the top right of the panel, or from **Toon Bridge ▸ Language**.
+Click **English**, **简体中文** or **Español** in the *🌐 Language · 语言 · Idioma* bar at the top of the
+panel or the Look Editor, or use **Toon Bridge ▸ Language**.
 The menu, the panel, the pre-flight messages and the Look Editor switch right away. The panel keeps
 your settings and the Look Editor keeps unsaved edits. Until you choose, Toon Bridge follows Maya's
 own interface language, and it remembers your choice (the `toonBridgeLanguage` preference).
