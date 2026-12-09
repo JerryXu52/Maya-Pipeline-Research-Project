@@ -19,7 +19,8 @@ sys.path.insert(0, REPO)
 from toon_bridge import i18n  # noqa: E402
 
 PKG = os.path.join(REPO, "toon_bridge")
-FILES = ["ui.py", "menu.py", "look_editor.py", "graph_editor.py", "preflight.py", "launcher.py"]
+FILES = ["ui.py", "menu.py", "look_editor.py", "graph_editor.py", "preflight.py", "launcher.py",
+         os.path.join("..", "demo", "autoplay_demo.py")]
 PLACEHOLDER = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?[sdfr%]")
 
 

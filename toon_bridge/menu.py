@@ -60,7 +60,7 @@ def open_demo(filename):
 
 
 def play_demo():
-    """Open the presentation scene and click through the panel with captions (about 50 s)."""
+    """Build the presentation scene and click through the panel with captions (about 40 s)."""
     import importlib.util
     path = os.path.join(REPO, "demo", "autoplay_demo.py")
     spec = importlib.util.spec_from_file_location("toon_bridge_autoplay_demo", path)
