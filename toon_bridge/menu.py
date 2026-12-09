@@ -5,11 +5,12 @@ import webbrowser
 import maya.cmds as cmds
 import maya.mel as mel
 
-from . import styles
+from . import i18n, styles
+from .i18n import tr
 
 MENU = "toonBridgeMenu"
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEMOS = [
+DEMOS = [  # labels go through tr() when the menu is built
     ("Rooftop jump (presentation scene)", "presentation.ma"),
     ("Bean park (simple demo)", "toon_demo.ma"),
 ]
@@ -40,7 +41,7 @@ def render(current_only):
 
 def set_style(key):
     if key not in styles.STYLES:
-        cmds.warning("Toon Bridge: unknown style '%s' (use %s)" % (key, ", ".join(styles.ORDER)))
+        cmds.warning(tr("Toon Bridge: unknown style '%s' (use %s)") % (key, ", ".join(styles.ORDER)))
         return
     open_panel().choose_style(key)
 
@@ -48,10 +49,11 @@ def set_style(key):
 def open_demo(filename):
     path = os.path.join(REPO, "demo", filename)
     if cmds.file(query=True, modified=True):
-        answer = cmds.confirmDialog(title="Toon Bridge", message="Open the demo scene? Unsaved changes will be lost.",
-                                    button=["Open demo", "Cancel"], defaultButton="Cancel",
-                                    cancelButton="Cancel", dismissString="Cancel")
-        if answer != "Open demo":
+        go, cancel = tr("Open demo"), tr("Cancel")
+        answer = cmds.confirmDialog(title="Toon Bridge", message=tr("Open the demo scene? Unsaved changes will be lost."),
+                                    button=[go, cancel], defaultButton=cancel,
+                                    cancelButton=cancel, dismissString=cancel)
+        if answer != go:
             return
     cmds.file(path, open=True, force=True)
     open_panel()
@@ -68,29 +70,74 @@ def play_demo():
     return mod.run()
 
 
+def set_language(code):
+    """Switch the interface language: rebuild the menu, the panel and the Look Editor in it.
+
+    Panel choices and unsaved Look Editor edits carry over. Refused while a render runs,
+    because rebuilding the panel would stop the Blender job it owns.
+    """
+    from . import look_editor, ui
+    p = ui.panel()
+    try:
+        busy = p is not None and p.job is not None and p.job.running()
+    except RuntimeError:
+        p, busy = None, False
+    if busy:
+        p.status(tr("Wait for the render to finish before changing the language."))
+        p.lang_combo.setCurrentIndex(max(0, p.lang_combo.findData(i18n.language())))
+        return False
+    i18n.set_language(code)
+    if cmds.menu(MENU, exists=True):
+        build()
+    try:
+        visible = p is not None and p.isVisible()
+    except RuntimeError:
+        visible = False
+    if visible:
+        state = p.ui_state()
+        p.live_chk.setChecked(False)
+        ui.show().restore_ui_state(state)
+    ed = look_editor.editor()
+    try:
+        ed_open = ed is not None and ed.isVisible()
+    except RuntimeError:
+        ed_open = False
+    if ed_open:
+        state = ed.editor_state()
+        look_editor.show(state["name"]).restore_editor_state(state)
+    print("[Toon Bridge] " + tr("Language: %s") % i18n.language_name(code))
+    return True
+
+
 def build():
     remove()
     main = mel.eval("$tmp = $gMainWindow")
     cmds.menu(MENU, label="Toon Bridge", parent=main, tearOff=True)
-    cmds.menuItem(label="Open Toon Bridge", annotation="The three-step panel: style, check, render",
+    cmds.menuItem(label=tr("Open Toon Bridge"), annotation=tr("The three-step panel: style, check, render"),
                   command=lambda *_: open_panel(), image="render.png")
-    cmds.menuItem(label="Look Editor…", annotation="Edit each look's EEVEE node graph with a live preview",
+    cmds.menuItem(label=tr("Look Editor…"), annotation=tr("Edit each look's EEVEE node graph with a live preview"),
                   command=lambda *_: open_look_editor())
     cmds.menuItem(divider=True)
-    cmds.menuItem(label="Render This Frame", command=lambda *_: render(True))
-    cmds.menuItem(label="Render Shot", command=lambda *_: render(False))
-    cmds.menuItem(divider=True, dividerLabel="Style")
+    cmds.menuItem(label=tr("Render This Frame"), command=lambda *_: render(True))
+    cmds.menuItem(label=tr("Render Shot"), command=lambda *_: render(False))
+    cmds.menuItem(divider=True, dividerLabel=tr("Style"))
     for key in styles.ORDER:
-        cmds.menuItem(label=styles.STYLES[key]["label"], annotation=styles.STYLES[key]["blurb"],
+        cmds.menuItem(label=tr(styles.STYLES[key]["label"]), annotation=tr(styles.STYLES[key]["blurb"]),
                       command=lambda *_a, k=key: set_style(k))
     cmds.menuItem(divider=True)
-    cmds.menuItem(label="Demo Scenes", subMenu=True, tearOff=False)
+    cmds.menuItem(label=tr("Demo Scenes"), subMenu=True, tearOff=False)
     for label, fn in DEMOS:
-        cmds.menuItem(label=label, command=lambda *_a, f=fn: open_demo(f))
+        cmds.menuItem(label=tr(label), command=lambda *_a, f=fn: open_demo(f))
     cmds.setParent("..", menu=True)
-    cmds.menuItem(label="Play Demo (auto, with captions)", command=lambda *_: play_demo())
+    cmds.menuItem(label=tr("Play Demo (auto, with captions)"), command=lambda *_: play_demo())
     cmds.menuItem(divider=True)
-    cmds.menuItem(label="Help (README)", command=lambda *_: webbrowser.open(README))
+    cmds.menuItem(label=tr("Language"), subMenu=True, tearOff=False)
+    cmds.radioMenuItemCollection()
+    for code, name in i18n.LANGUAGES:
+        cmds.menuItem(label=name, radioButton=(code == i18n.language()),
+                      command=lambda *_a, c=code: set_language(c))
+    cmds.setParent("..", menu=True)
+    cmds.menuItem(label=tr("Help (README)"), command=lambda *_: webbrowser.open(README))
     return MENU
 
 

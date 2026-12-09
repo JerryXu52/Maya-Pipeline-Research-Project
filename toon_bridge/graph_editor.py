@@ -22,12 +22,13 @@ except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets
 
 from . import graph_model as gm
+from .i18n import tr
 from .ui import Combo, DoubleSpinBox, SpinBox
 
 ROW = 20
 HEAD = 24
 PROTECTED = {"ShaderNodeOutputMaterial", "NodeGroupInput", "NodeGroupOutput"}
-IMAGE_FILTER = "Images (*.png *.jpg *.jpeg *.tif *.tiff *.exr *.tga *.bmp *.hdr *.webp)"
+IMAGE_EXTS = "(*.png *.jpg *.jpeg *.tif *.tiff *.exr *.tga *.bmp *.hdr *.webp)"
 
 
 def _qc(rgb):
@@ -71,8 +72,8 @@ def calc(text):
 
 
 def browse_image(parent, start=""):
-    path, _ = QtWidgets.QFileDialog.getOpenFileName(parent, "Choose an image", os.path.dirname(start or ""),
-                                                    IMAGE_FILTER)
+    path, _ = QtWidgets.QFileDialog.getOpenFileName(parent, tr("Choose an image"), os.path.dirname(start or ""),
+                                                    tr("Images") + " " + IMAGE_EXTS)
     return path or None
 
 
@@ -107,7 +108,7 @@ class GraphNode(QtWidgets.QGraphicsObject):
         if d.get("type") == "ShaderNodeAttribute":
             rows.append(("text", "“%s”" % props.get("attribute_name", {}).get("value", "")))
         if d.get("type") == "ShaderNodeGroup":
-            rows.append(("text", "↳ %s   (Tab to edit)" % d.get("group", "")))
+            rows.append(("text", "↳ " + tr("%s   (Tab to edit)") % d.get("group", "")))
         for s in d.get("inputs", []):
             if s.get("enabled", True):
                 rows.append(("in", s))
@@ -180,7 +181,7 @@ class GraphNode(QtWidgets.QGraphicsObject):
         title = d.get("label") or (d.get("group") if d["type"] == "ShaderNodeGroup" else None) or \
             d.get("title") or d["type"]
         if muted:
-            title += "  (muted)"
+            title += "  " + tr("(muted)")
         p.drawText(QtCore.QRectF(8, 0, self.w - 16, HEAD), QtCore.Qt.AlignVCenter, title)
         f.setBold(False)
         f.setPointSizeF(8.5)
@@ -233,7 +234,7 @@ class GraphNode(QtWidgets.QGraphicsObject):
                 p.setPen(QtGui.QColor("#4a4a50"))
                 p.drawRoundedRect(box, 3, 3)
                 p.setPen(QtGui.QColor("#e6e3de"))
-                name = os.path.basename(item) if item else "Open image…"
+                name = os.path.basename(item) if item else tr("Open image…")
                 p.drawText(box.adjusted(6, 0, -6, 0), QtCore.Qt.AlignVCenter, "\U0001F5BC  " + name)
             elif kind == "text":
                 p.drawText(r, QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft, item)
@@ -872,11 +873,11 @@ class GraphView(QtWidgets.QGraphicsView):
         frame = next((f for f in self.frames.values() if f.frame_rect().contains(sp)), None) if item is None else None
         menu = QtWidgets.QMenu(self)
         if sock and sock[0] == "inputs" and gm.links_into(self.graph, item.name, sock[1]):
-            menu.addAction("Disconnect", lambda: self._disconnect(item.name, sock[1]))
+            menu.addAction(tr("Disconnect"), lambda: self._disconnect(item.name, sock[1]))
         wire = self.wire_at(sp) if item is None else None
         if wire:
-            menu.addAction("Insert reroute here", lambda: self.insert_reroute(wire, sp))
-            menu.addAction("Delete wire", lambda: self._disconnect(wire[2], wire[3]))
+            menu.addAction(tr("Insert reroute here"), lambda: self.insert_reroute(wire, sp))
+            menu.addAction(tr("Delete wire"), lambda: self._disconnect(wire[2], wire[3]))
             menu.addSeparator()
         target = item or frame
         if target is not None:
@@ -884,20 +885,20 @@ class GraphView(QtWidgets.QGraphicsView):
                 self.scene().clearSelection()
                 target.setSelected(True)
             if item is not None and item.data["type"] == "ShaderNodeGroup":
-                menu.addAction("Edit group (Tab)", lambda: self.enter_group(item.data.get("group")))
-                menu.addAction("Ungroup (Ctrl+Alt+G)", self.ungroup_selected)
+                menu.addAction(tr("Edit group (Tab)"), lambda: self.enter_group(item.data.get("group")))
+                menu.addAction(tr("Ungroup (Ctrl+Alt+G)"), self.ungroup_selected)
             if item is not None:
-                menu.addAction("Group selected (Ctrl+G)", self.group_selected)
-                menu.addAction("Join in new frame (Ctrl+J)", self.frame_selected)
+                menu.addAction(tr("Group selected (Ctrl+G)"), self.group_selected)
+                menu.addAction(tr("Join in new frame (Ctrl+J)"), self.frame_selected)
                 if item.data.get("parent"):
-                    menu.addAction("Remove from frame (Alt+P)", self.unframe_selected)
-                menu.addAction("Mute / Unmute", lambda: self.toggle_mute(item.name))
-            menu.addAction("Delete", self.delete_selected)
+                    menu.addAction(tr("Remove from frame (Alt+P)"), self.unframe_selected)
+                menu.addAction(tr("Mute / Unmute"), lambda: self.toggle_mute(item.name))
+            menu.addAction(tr("Delete"), self.delete_selected)
             menu.addSeparator()
         if self.path:
-            menu.addAction("Leave group (Tab)", self.exit_group)
-        menu.addAction("Arrange all nodes", self.arrange)
-        add = menu.addMenu("Add node")
+            menu.addAction(tr("Leave group (Tab)"), self.exit_group)
+        menu.addAction(tr("Arrange all nodes"), self.arrange)
+        add = menu.addMenu(tr("Add node"))
         self._fill_add_menu(add, sp)
         menu.exec(ev.globalPos())
 
@@ -908,7 +909,7 @@ class GraphView(QtWidgets.QGraphicsView):
                 sub.addAction(label, lambda tt=t, p=scene_pos: self.add_node(tt, p))
         groups = [g for g in (self.root.get("groups") or {}) if g not in self.path]
         if groups:
-            sub = menu.addMenu("Group")
+            sub = menu.addMenu(tr("Group"))
             for g in groups:
                 sub.addAction(g, lambda gg=g, p=scene_pos: self.add_group(gg, p))
 
@@ -1030,8 +1031,8 @@ class NodeInspector(QtWidgets.QScrollArea):
             self.form.removeRow(0)
         nd = gm.node(self.view.graph, name) if name else None
         if nd is None:
-            hint = QtWidgets.QLabel("Click a node to edit it, or edit values right on the nodes.\n"
-                                    "Right-click the graph to add nodes, groups, frames and reroutes.")
+            hint = QtWidgets.QLabel(tr("Click a node to edit it, or edit values right on the nodes.\n"
+                                       "Right-click the graph to add nodes, groups, frames and reroutes."))
             hint.setProperty("muted", True)
             hint.setWordWrap(True)
             self.form.addRow(hint)
@@ -1040,13 +1041,13 @@ class NodeInspector(QtWidgets.QScrollArea):
             nd.get("title", nd["type"]), nd["name"]))
         self.form.addRow(title)
         lab = QtWidgets.QLineEdit(nd.get("label", ""))
-        lab.setPlaceholderText("(no label)")
+        lab.setPlaceholderText(tr("(no label)"))
         lab.editingFinished.connect(lambda: self._edit(lambda g: gm.node(g, name).__setitem__("label", lab.text()), False))
-        self.form.addRow("Label", lab)
+        self.form.addRow(tr("Label"), lab)
         if nd["type"] == "ShaderNodeGroup":
-            b = QtWidgets.QPushButton("Edit group  (Tab)")
+            b = QtWidgets.QPushButton(tr("Edit group  (Tab)"))
             b.clicked.connect(lambda: self.view.enter_group(nd.get("group")))
-            self.form.addRow("Group", b)
+            self.form.addRow(tr("Group"), b)
         for pid, prop in nd.get("props", {}).items():
             self.form.addRow(prop.get("label", pid), self._prop_widget(name, pid, prop))
         if "ramp" in nd:
@@ -1056,7 +1057,7 @@ class NodeInspector(QtWidgets.QScrollArea):
             interp.setCurrentIndex(max(0, interp.findData(nd["ramp"].get("interpolation"))))
             interp.currentIndexChanged.connect(lambda _i: self._edit(
                 lambda g: gm.node(g, name)["ramp"].__setitem__("interpolation", interp.currentData()), True))
-            self.form.addRow("Interpolation", interp)
+            self.form.addRow(tr("Interpolation"), interp)
             ramp = RampEditor()
             ramp.set_bands([[e[0], e[1][:3]] for e in nd["ramp"]["elements"]])
             col = ColorButton()
@@ -1070,9 +1071,9 @@ class NodeInspector(QtWidgets.QScrollArea):
             col.changed.connect(lambda rgb, r=ramp: (r.bands[r.current].__setitem__(1, rgb), r.update(), push()))
             col.set_color(ramp.bands[0][1])
             self.form.addRow(ramp)
-            self.form.addRow("Stop colour", col)
+            self.form.addRow(tr("Stop colour"), col)
         if nd.get("type") == "ShaderNodeTexImage":
-            self.form.addRow("Image", self._image_widget(name, nd))
+            self.form.addRow(tr("Image"), self._image_widget(name, nd))
         linked = {l[3]: l for l in self.view.graph["links"] if l[2] == name}
         for side in ("inputs", "outputs"):
             for s in nd.get(side, []):
@@ -1094,8 +1095,8 @@ class NodeInspector(QtWidgets.QScrollArea):
         lay.setContentsMargins(0, 0, 0, 0)
         row = QtWidgets.QHBoxLayout()
         path = QtWidgets.QLineEdit(nd.get("image", ""))
-        path.setPlaceholderText("no image")
-        browse = QtWidgets.QPushButton("Browse…")
+        path.setPlaceholderText(tr("no image"))
+        browse = QtWidgets.QPushButton(tr("Browse…"))
         row.addWidget(path, 1)
         row.addWidget(browse)
         lay.addLayout(row)
@@ -1106,7 +1107,7 @@ class NodeInspector(QtWidgets.QScrollArea):
             thumb.setPixmap(QtGui.QPixmap(nd["image"]).scaled(200, 120, QtCore.Qt.KeepAspectRatio,
                                                                QtCore.Qt.SmoothTransformation))
         else:
-            thumb.setText("(no preview)" if nd.get("image") else "")
+            thumb.setText(tr("(no preview)") if nd.get("image") else "")
         lay.addWidget(thumb)
 
         def set_path(p):

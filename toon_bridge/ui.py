@@ -10,9 +10,11 @@
             them, scrub them with the Maya timeline, show them on the camera in
             the viewport, export an MP4, or open the scene in Blender.
 """
+import json
 import os
 import subprocess
 import sys
+import time
 
 import maya.cmds as cmds
 from maya.app.general.mayaMixin import MayaQWidgetDockableMixin
@@ -22,7 +24,8 @@ try:
 except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets
 
-from . import exporter, launcher, looks as looks_mod, preflight, styles
+from . import exporter, i18n, launcher, looks as looks_mod, preflight, styles
+from .i18n import tr
 
 WINDOW = "toonBridgePanel"
 ACCENT = "#ff3d7f"
@@ -187,7 +190,7 @@ class FrameViewer(QtWidgets.QWidget):
         self.frames = {}
         self.fps = 24
         self._cache = {}
-        self.label = QtWidgets.QLabel("Your render appears here")
+        self.label = QtWidgets.QLabel(tr("Your render appears here"))
         self.label.setAlignment(QtCore.Qt.AlignCenter)
         self.label.setMinimumHeight(220)
         self.label.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
@@ -212,7 +215,8 @@ class FrameViewer(QtWidgets.QWidget):
         lay.addWidget(self.label, 1)
         lay.addLayout(row)
 
-    def clear(self, text="Rendering…"):
+    def clear(self, text=None):
+        text = text or tr("Rendering…")
         self.frames, self._cache = {}, {}
         self.slider.setRange(0, 0)
         self.label.setPixmap(QtGui.QPixmap())
@@ -228,7 +232,7 @@ class FrameViewer(QtWidgets.QWidget):
         self._show_index(keys.index(frame))
 
     def load_folder(self, folder):
-        self.clear("Your render appears here")
+        self.clear(tr("Your render appears here"))
         if not os.path.isdir(folder):
             return 0
         for name in sorted(os.listdir(folder)):
@@ -259,7 +263,7 @@ class FrameViewer(QtWidgets.QWidget):
             self._cache[f] = QtGui.QPixmap(self.frames[f])
         self.label.setPixmap(self._cache[f].scaled(self.label.size(), QtCore.Qt.KeepAspectRatio,
                                                    QtCore.Qt.SmoothTransformation))
-        self.frame_lbl.setText("frame %d" % f)
+        self.frame_lbl.setText(tr("frame %d") % f)
 
     def _tick(self):
         if self.frames:
@@ -323,7 +327,7 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         col = QtWidgets.QVBoxLayout()
         title = QtWidgets.QLabel("Toon Bridge")
         title.setStyleSheet("font-size:20px; font-weight:800;")
-        sub = QtWidgets.QLabel("Render your Maya shot in a comic style with Blender EEVEE")
+        sub = QtWidgets.QLabel(tr("Render your Maya shot in a comic style with Blender EEVEE"))
         sub.setProperty("muted", True)
         sub.setWordWrap(True)
         col.addWidget(title)
@@ -332,8 +336,62 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self.blender_chip = QtWidgets.QPushButton()
         self.blender_chip.setObjectName("chip")
         self.blender_chip.clicked.connect(self.browse_blender)
-        row.addWidget(self.blender_chip, 0, QtCore.Qt.AlignTop)
+        right = QtWidgets.QVBoxLayout()
+        right.setSpacing(4)
+        right.addWidget(self.blender_chip, 0, QtCore.Qt.AlignRight)
+        self.lang_combo = Combo()
+        for code, name in i18n.LANGUAGES:
+            self.lang_combo.addItem(name, code)
+        self.lang_combo.setCurrentIndex(max(0, self.lang_combo.findData(i18n.language())))
+        self.lang_combo.setToolTip(tr("Interface language"))
+        # deferred: switching rebuilds this panel, which must not happen inside its own signal
+        self.lang_combo.activated.connect(lambda _i: QtCore.QTimer.singleShot(
+            0, lambda: self.switch_language(self.lang_combo.currentData())))
+        right.addWidget(self.lang_combo, 0, QtCore.Qt.AlignRight)
+        row.addLayout(right)
         return row
+
+    def switch_language(self, code):
+        from . import menu
+        return menu.set_language(code)
+
+    def ui_state(self):
+        """Choices that live only in the panel (not the scene), to survive a rebuild."""
+        return {"range": self.range_group.checkedId(), "start": self.start_spin.value(),
+                "end": self.end_spin.value(), "quality": self.quality_group.checkedId(),
+                "line": self.line_combo.currentData(), "outline": self.outline_spin.value(),
+                "misreg": self.misreg_spin.value(), "twos": self.twos_chk.isChecked(),
+                "transparent": self.transp_chk.isChecked(), "sel_only": self.sel_only_chk.isChecked(),
+                "out": self.out_edit.text(), "advanced": self.adv_btn.isChecked(),
+                "preview": self.preview_chk.isChecked(), "follow": self.follow_chk.isChecked(),
+                "filter": self.obj_filter.text(), "log": list(self._log_lines),
+                "last_shot_dir": getattr(self, "last_shot_dir", None)}
+
+    def restore_ui_state(self, st):
+        self.range_group.button(st["range"]).setChecked(True)
+        self.start_spin.setValue(st["start"])
+        self.end_spin.setValue(st["end"])
+        self.quality_group.button(st["quality"]).setChecked(True)
+        self.line_combo.setCurrentIndex(max(0, self.line_combo.findData(st["line"])))
+        self.outline_spin.setValue(st["outline"])
+        self.misreg_spin.setValue(st["misreg"])
+        self.twos_chk.setChecked(st["twos"])
+        self.transp_chk.setChecked(st["transparent"])
+        self.sel_only_chk.setChecked(st["sel_only"])
+        self.adv_btn.setChecked(st["advanced"])
+        self.preview_chk.blockSignals(True)          # the viewport preview is already on or off
+        self.preview_chk.setChecked(st["preview"])
+        self.preview_chk.blockSignals(False)
+        self.follow_chk.setChecked(st["follow"])
+        self.obj_filter.setText(st["filter"])
+        self._log_lines = st["log"]
+        if st["out"] != self.out_edit.text():
+            self.out_edit.setText(st["out"])
+            self.load_last_render()
+        if st["last_shot_dir"] and os.path.isdir(os.path.join(st["last_shot_dir"], "frames")):
+            self.last_shot_dir = st["last_shot_dir"]
+            self.viewer.load_folder(self._frames_dir())
+            self._update_result_buttons()
 
     def _update_blender_chip(self):
         path = launcher.find_blender()
@@ -341,15 +399,15 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             v = launcher.blender_version(path) or ""
             self.blender_chip.setText("●  Blender %s" % v)
             self.blender_chip.setStyleSheet("color:%s;" % OK_C)
-            self.blender_chip.setToolTip(path + "\nClick to choose a different Blender.")
+            self.blender_chip.setToolTip(path + "\n" + tr("Click to choose a different Blender."))
         else:
-            self.blender_chip.setText("●  Blender not found — set it")
+            self.blender_chip.setText("●  " + tr("Blender not found — set it"))
             self.blender_chip.setStyleSheet("color:%s;" % ERR_C)
-            self.blender_chip.setToolTip("Click to choose Blender.app / blender.exe")
+            self.blender_chip.setToolTip(tr("Click to choose Blender.app / blender.exe"))
 
     # ------------------------------------------------------------------ 1 style
     def _build_style(self):
-        card = Card(1, "Choose a style", "Pick a look for the whole shot. Change any object in the list.")
+        card = Card(1, tr("Choose a style"), tr("Pick a look for the whole shot. Change any object in the list."))
         grid = QtWidgets.QGridLayout()
         grid.setSpacing(8)
         self.style_group = QtWidgets.QButtonGroup(self)
@@ -362,8 +420,8 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             b.setIcon(_style_icon(key))
             b.setIconSize(QtCore.QSize(176, 100))
             b.setMinimumWidth(120)
-            b.setText(st["label"])
-            b.setToolTip(st["blurb"])
+            b.setText(tr(st["label"]))
+            b.setToolTip(tr(st["blurb"]))
             b.setToolButtonStyle(QtCore.Qt.ToolButtonTextUnderIcon)
             b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
             b.clicked.connect(lambda _=False, k=key: self.choose_style(k))
@@ -376,24 +434,24 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         card.body.addWidget(self.style_blurb)
 
         row = QtWidgets.QHBoxLayout()
-        self.apply_btn = QtWidgets.QPushButton("Apply style to all objects")
+        self.apply_btn = QtWidgets.QPushButton(tr("Apply style to all objects"))
         self.apply_btn.clicked.connect(lambda: self.apply_style(overwrite=self.overwrite_chk.isChecked()))
-        self.overwrite_chk = QtWidgets.QCheckBox("Also replace looks picked by hand")
+        self.overwrite_chk = QtWidgets.QCheckBox(tr("Also replace looks picked by hand"))
         row.addWidget(self.apply_btn)
-        row.addWidget(self.overwrite_chk)
         row.addStretch(1)
-        self.edit_looks_btn = QtWidgets.QPushButton("Edit looks…")
-        self.edit_looks_btn.setToolTip("Open the Look Editor: the EEVEE node graph of each look, with a live preview")
+        self.edit_looks_btn = QtWidgets.QPushButton(tr("Edit looks…"))
+        self.edit_looks_btn.setToolTip(tr("Open the Look Editor: the EEVEE node graph of each look, with a live preview"))
         self.edit_looks_btn.clicked.connect(lambda: self.open_look_editor())
         row.addWidget(self.edit_looks_btn)
         card.body.addLayout(row)
+        card.body.addWidget(self.overwrite_chk)
 
         self.obj_filter = QtWidgets.QLineEdit()
-        self.obj_filter.setPlaceholderText("Filter objects…")
+        self.obj_filter.setPlaceholderText(tr("Filter objects…"))
         self.obj_filter.textChanged.connect(self._filter_table)
         card.body.addWidget(self.obj_filter)
         self.obj_table = QtWidgets.QTreeWidget()
-        self.obj_table.setHeaderLabels(["Object", "Look"])
+        self.obj_table.setHeaderLabels([tr("Object"), tr("Look")])
         self.obj_table.setRootIsDecorated(False)
         self.obj_table.setAlternatingRowColors(True)
         self.obj_table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
@@ -404,18 +462,18 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self.obj_table.itemSelectionChanged.connect(self._table_to_maya_selection)
         self.obj_table.itemDoubleClicked.connect(
             lambda it, _c: self.open_look_editor(looks_mod.get_look(it.data(0, QtCore.Qt.UserRole))))
-        self.obj_table.setToolTip("Double-click an object to edit its look")
+        self.obj_table.setToolTip(tr("Double-click an object to edit its look"))
         card.body.addWidget(self.obj_table)
 
         row2 = QtWidgets.QHBoxLayout()
-        row2.addWidget(QtWidgets.QLabel("Maya selection →"))
+        row2.addWidget(QtWidgets.QLabel(tr("Maya selection →")))
         self.sel_look_combo = self._look_combo()
         row2.addWidget(self.sel_look_combo, 1)
-        b = QtWidgets.QPushButton("Assign")
+        b = QtWidgets.QPushButton(tr("Assign"))
         b.clicked.connect(self.assign_to_selection)
         row2.addWidget(b)
         card.body.addLayout(row2)
-        self.preview_chk = QtWidgets.QCheckBox("Preview looks in the viewport (rough)")
+        self.preview_chk = QtWidgets.QCheckBox(tr("Preview looks in the viewport (rough)"))
         self.preview_chk.toggled.connect(self.toggle_preview)
         card.body.addWidget(self.preview_chk)
         return card
@@ -426,7 +484,7 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         c.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         c.setMinimumContentsLength(10)
         for name, look in self.looks.items():
-            c.addItem(_swatch(look), look.get("label", name), name)
+            c.addItem(_swatch(look), tr(look.get("label", name)), name)
         if current:
             i = c.findData(current)
             if i >= 0:
@@ -448,7 +506,7 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
     def _show_style(self, key):
         st = styles.STYLES[key]
         self.style_buttons[key].setChecked(True)
-        self.style_blurb.setText(st["blurb"])
+        self.style_blurb.setText(tr(st["blurb"]))
         s = st["settings"]
         self.line_combo.setCurrentIndex(max(0, self.line_combo.findData(s.get("line_mode", "ink"))))
         self.misreg_spin.setValue(s.get("misregister_px", 0))
@@ -467,8 +525,8 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
     def apply_style(self, overwrite=False):
         n = styles.apply(self.style_key, self._meshes(), overwrite=overwrite)
         kept = len([t for t in self._meshes() if looks_mod.get_source(t) == "hand"]) if not overwrite else 0
-        self.status("%s: restyled %d object(s)%s." % (styles.STYLES[self.style_key]["label"], n,
-                    ", kept %d you picked by hand" % kept if kept else ""))
+        self.status(tr("%s: restyled %d object(s)%s.") % (tr(styles.STYLES[self.style_key]["label"]), n,
+                    tr(", kept %d you picked by hand") % kept if kept else ""))
         if self.preview_chk.isChecked():
             looks_mod.preview_on()
         self.refresh_table()
@@ -494,7 +552,7 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             look = looks_mod.get_look(t)
             combo = self._look_combo(look)
             if not look:
-                combo.insertItem(0, "— none —", None)
+                combo.insertItem(0, tr("— none —"), None)
                 combo.setCurrentIndex(0)
             combo.currentIndexChanged.connect(lambda _i, tt=t, c=combo: self._row_look_changed(tt, c))
             self.obj_table.setItemWidget(it, 1, combo)
@@ -530,11 +588,11 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         look = self.sel_look_combo.currentData()
         done = looks_mod.assign(look)
         if not done:
-            self.status("Select some meshes in Maya first.")
+            self.status(tr("Select some meshes in Maya first."))
             return []
         if self.preview_chk.isChecked():
             looks_mod.preview_on(done)
-        self.status("Gave %d selected object(s) the look %s." % (len(done), look))
+        self.status(tr("Gave %d selected object(s) the look %s.") % (len(done), look))
         self.refresh_table()
         self.run_check()
         return done
@@ -549,7 +607,7 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         cur = self.sel_look_combo.currentData()
         self.sel_look_combo.clear()
         for name, look in self.looks.items():
-            self.sel_look_combo.addItem(_swatch(look), look.get("label", name), name)
+            self.sel_look_combo.addItem(_swatch(look), tr(look.get("label", name)), name)
         if self.sel_look_combo.findData(cur) >= 0:
             self.sel_look_combo.setCurrentIndex(self.sel_look_combo.findData(cur))
         self.refresh_table()
@@ -557,18 +615,20 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
 
     def toggle_preview(self, on):
         n = looks_mod.preview_on() if on else looks_mod.preview_off()
-        self.status("Viewport preview %s (%d objects)." % ("on" if on else "off", len(n)))
+        self.status((tr("Viewport preview on (%d objects).") if on else tr("Viewport preview off (%d objects).")) % len(n))
 
     # ------------------------------------------------------------------ 2 check
     def _build_check(self):
-        card = Card(2, "Check the scene", "Runs by itself. A fix only touches what the check found.")
+        card = Card(2, tr("Check the scene"), tr("Runs by itself. A fix only touches what the check found."))
         row = QtWidgets.QHBoxLayout()
         self.check_summary = QtWidgets.QLabel("")
-        self.fix_all_btn = QtWidgets.QPushButton("Fix all")
+        self.check_summary.setWordWrap(True)
+        self.fix_all_btn = QtWidgets.QPushButton(tr("Fix all"))
         self.fix_all_btn.clicked.connect(self.fix_all)
-        recheck = QtWidgets.QPushButton("Check again")
+        recheck = QtWidgets.QPushButton(tr("Check again"))
         recheck.clicked.connect(self.run_check)
-        row.addWidget(self.check_summary, 1)
+        card.body.addWidget(self.check_summary)
+        row.addStretch(1)
         row.addWidget(self.fix_all_btn)
         row.addWidget(recheck)
         card.body.addLayout(row)
@@ -583,7 +643,7 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             # objects without a look get the current style's looks, not a generic default
             if r.title == "Looks assigned" and r.status == preflight.WARN and r.nodes:
                 r.fix = lambda nodes=list(r.nodes): styles.apply(self.style_key, nodes)
-                r.fix_label = "Use %s looks" % styles.STYLES[self.style_key]["label"]
+                r.fix_label = tr("Use %s looks") % tr(styles.STYLES[self.style_key]["label"])
         while self.issue_box.count():
             w = self.issue_box.takeAt(0).widget()
             if w:
@@ -593,11 +653,11 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         for r in issues:
             self.issue_box.addWidget(self._issue_row(r))
         if errors:
-            text, color = "✖  %d problem(s) to fix before rendering" % len(errors), ERR_C
+            text, color = "✖  " + tr("%d problem(s) to fix before rendering") % len(errors), ERR_C
         elif issues:
-            text, color = "✔  Ready — %d note(s)" % len(issues), WARN_C
+            text, color = "✔  " + tr("Ready — %d note(s)") % len(issues), WARN_C
         else:
-            text, color = "✔  Ready to render", OK_C
+            text, color = "✔  " + tr("Ready to render"), OK_C
         self.check_summary.setText(text)
         self.check_summary.setStyleSheet("font-weight:600; color:%s;" % color)
         self.fix_all_btn.setVisible(any(r.fix for r in issues))
@@ -607,22 +667,28 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
     def _issue_row(self, r):
         w = QtWidgets.QFrame()
         w.setStyleSheet("QFrame{background:#262628;border-radius:6px;}")
-        lay = QtWidgets.QHBoxLayout(w)
-        lay.setContentsMargins(8, 6, 8, 6)
+        outer = QtWidgets.QVBoxLayout(w)
+        outer.setContentsMargins(8, 6, 8, 6)
+        lay = QtWidgets.QHBoxLayout()
+        outer.addLayout(lay)
+        buttons = QtWidgets.QHBoxLayout()
+        buttons.addStretch(1)
         dot = QtWidgets.QLabel("●")
         dot.setStyleSheet("color:%s;" % (ERR_C if r.status == preflight.ERROR else WARN_C))
-        text = QtWidgets.QLabel("<b>%s</b><br><span style='color:#9a979f'>%s</span>" % (r.title, r.summary))
+        text = QtWidgets.QLabel("<b>%s</b><br><span style='color:#9a979f'>%s</span>" % (tr(r.title), r.summary))
         text.setWordWrap(True)
         lay.addWidget(dot, 0, QtCore.Qt.AlignTop)
         lay.addWidget(text, 1)
         if r.nodes:
-            s = QtWidgets.QPushButton("Select")
+            s = QtWidgets.QPushButton(tr("Select"))
             s.clicked.connect(lambda _=False, n=r.nodes: cmds.select([x for x in n if cmds.objExists(x)], replace=True))
-            lay.addWidget(s)
+            buttons.addWidget(s)
         if r.fix:
-            f = QtWidgets.QPushButton(r.fix_label or "Fix")
+            f = QtWidgets.QPushButton(r.fix_label or tr("Fix"))
             f.clicked.connect(lambda _=False, rr=r: self._apply_fixes([rr]))
-            lay.addWidget(f)
+            buttons.addWidget(f)
+        if r.nodes or r.fix:
+            outer.addLayout(buttons)
         return w
 
     def _apply_fixes(self, results):
@@ -643,21 +709,22 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             if not todo:
                 break
             self._apply_fixes(todo)
-        self.status("Fixed what could be fixed automatically (Ctrl+Z undoes a fix).")
+        self.status(tr("Fixed what could be fixed automatically (Ctrl+Z undoes a fix)."))
         return not preflight.blocking(self.results)
 
     # ------------------------------------------------------------------ 3 render
     def _build_render(self):
-        card = Card(3, "Render", "Blender works in the background; Maya stays usable.")
+        card = Card(3, tr("Render"), tr("Blender works in the background; Maya stays usable."))
         form = QtWidgets.QFormLayout()
         form.setLabelAlignment(QtCore.Qt.AlignRight)
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
         self.cam_combo = Combo()
         self.cam_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.cam_combo.setMinimumContentsLength(12)
-        form.addRow("Camera", self.cam_combo)
-        range_w, self.range_group = segmented(["This frame", "Playback", "Custom"])
+        form.addRow(tr("Camera"), self.cam_combo)
+        range_w, self.range_group = segmented([tr("This frame"), tr("Playback"), tr("Custom")])
         self.range_group.idToggled.connect(lambda _i, _on: self._update_range_label())
-        form.addRow("Frames", range_w)
+        form.addRow(tr("Frames"), range_w)
         crow = QtWidgets.QHBoxLayout()
         crow.setContentsMargins(0, 0, 0, 0)
         self.start_spin = SpinBox()
@@ -666,20 +733,31 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             s.setRange(-100000, 100000)
             s.valueChanged.connect(lambda _v: self._update_range_label())
         crow.addWidget(self.start_spin)
-        crow.addWidget(QtWidgets.QLabel("to"))
+        crow.addWidget(QtWidgets.QLabel(tr("to")))
         crow.addWidget(self.end_spin)
         crow.addStretch(1)
         self.custom_row = QtWidgets.QWidget()
         self.custom_row.setLayout(crow)
         form.addRow("", self.custom_row)
-        q_w, self.quality_group = segmented(["Final", "Quick preview"])
+        q_w, self.quality_group = segmented([tr("Final"), tr("Quick preview")])
         for g in (self.range_group, self.quality_group):
             for b in g.buttons():
                 b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
-        form.addRow("Quality", q_w)
+        form.addRow(tr("Quality"), q_w)
+        self.live_chk = QtWidgets.QCheckBox(tr("Live light sync"))
+        self.live_chk.setToolTip(tr("Watch the Maya lights. When you change one (colour, intensity, shadows, angle,\n"
+                                    "cone, visibility, position...), the current frame re-renders in Blender with\n"
+                                    "the new light. Only the light data is re-exported, so it is quick."))
+        self.live_chk.toggled.connect(self._live_toggled)
+        form.addRow("", self.live_chk)
         card.body.addLayout(form)
+        self._live_timer = QtCore.QTimer(self)
+        self._live_timer.setInterval(400)
+        self._live_timer.timeout.connect(self._live_poll)
+        self._live_sig = None
+        self._live_dirty = 0.0
 
-        self.render_btn = QtWidgets.QPushButton("Render")
+        self.render_btn = QtWidgets.QPushButton(tr("Render"))
         self.render_btn.setObjectName("primary")
         self.render_btn.clicked.connect(self.render_clicked)
         card.body.addWidget(self.render_btn)
@@ -688,7 +766,7 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
         self.progress.setTextVisible(False)
-        self.stop_btn = QtWidgets.QPushButton("Cancel")
+        self.stop_btn = QtWidgets.QPushButton(tr("Cancel"))
         self.stop_btn.setVisible(False)
         self.stop_btn.clicked.connect(self.stop)
         prow.addWidget(self.progress, 1)
@@ -700,7 +778,7 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         card.body.addWidget(self.status_lbl)
 
         self.adv_btn = QtWidgets.QToolButton()
-        self.adv_btn.setText("▸  Advanced settings")
+        self.adv_btn.setText("▸  " + tr("Advanced settings"))
         self.adv_btn.setCheckable(True)
         self.adv_btn.setStyleSheet("QToolButton{color:#9a979f;border:none;background:transparent;}")
         self.adv_btn.toggled.connect(self._toggle_advanced)
@@ -708,32 +786,33 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self.adv = QtWidgets.QWidget()
         af = QtWidgets.QFormLayout(self.adv)
         af.setLabelAlignment(QtCore.Qt.AlignRight)
+        af.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
         self.line_combo = Combo()
-        for label, mode in [("2D ink lines", "ink"), ("3D outlines (hull)", "hull"), ("Both", "both")]:
+        for label, mode in [(tr("2D ink lines"), "ink"), (tr("3D outlines (hull)"), "hull"), (tr("Both"), "both")]:
             self.line_combo.addItem(label, mode)
-        af.addRow("Lines", self.line_combo)
+        af.addRow(tr("Lines"), self.line_combo)
         self.outline_spin = DoubleSpinBox()
         self.outline_spin.setRange(0.0, 10.0)
         self.outline_spin.setSingleStep(0.25)
         self.outline_spin.setValue(1.0)
         self.outline_spin.setSuffix(" ×")
-        self.outline_spin.setToolTip("0 turns lines off")
-        af.addRow("Line width", self.outline_spin)
+        self.outline_spin.setToolTip(tr("0 turns lines off"))
+        af.addRow(tr("Line width"), self.outline_spin)
         self.misreg_spin = SpinBox()
         self.misreg_spin.setRange(0, 12)
         self.misreg_spin.setSuffix(" px")
-        af.addRow("Colour offset", self.misreg_spin)
-        self.twos_chk = QtWidgets.QCheckBox("Animate on twos")
-        self.twos_chk.setToolTip("Hold each rendered drawing for two frames, like hand-drawn animation")
+        af.addRow(tr("Colour offset"), self.misreg_spin)
+        self.twos_chk = QtWidgets.QCheckBox(tr("Animate on twos"))
+        self.twos_chk.setToolTip(tr("Hold each rendered drawing for two frames, like hand-drawn animation"))
         af.addRow("", self.twos_chk)
         self.bg_btn = QtWidgets.QPushButton()
         self.bg_btn.setFixedWidth(70)
         self.bg_btn.clicked.connect(self.pick_background)
-        af.addRow("Background", self.bg_btn)
-        self.transp_chk = QtWidgets.QCheckBox("Transparent background")
+        af.addRow(tr("Background"), self.bg_btn)
+        self.transp_chk = QtWidgets.QCheckBox(tr("Transparent background"))
         af.addRow("", self.transp_chk)
-        self.sel_only_chk = QtWidgets.QCheckBox("Only selected objects")
-        self.sel_only_chk.setToolTip("Send just the Maya selection, e.g. to leave out rig control shapes")
+        self.sel_only_chk = QtWidgets.QCheckBox(tr("Only selected objects"))
+        self.sel_only_chk.setToolTip(tr("Send just the Maya selection, e.g. to leave out rig control shapes"))
         af.addRow("", self.sel_only_chk)
         orow = QtWidgets.QHBoxLayout()
         self.out_edit = QtWidgets.QLineEdit()
@@ -742,20 +821,20 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         ob.clicked.connect(self.browse_out)
         orow.addWidget(self.out_edit, 1)
         orow.addWidget(ob)
-        af.addRow("Output", orow)
+        af.addRow(tr("Output"), orow)
         self.adv.setVisible(False)
         card.body.addWidget(self.adv)
         return card
 
     def _toggle_advanced(self, on):
         self.adv.setVisible(on)
-        self.adv_btn.setText(("▾" if on else "▸") + "  Advanced settings")
+        self.adv_btn.setText(("▾" if on else "▸") + "  " + tr("Advanced settings"))
 
     def _update_range_label(self):
         rid = self.range_group.checkedId()
         self.custom_row.setVisible(rid == 2)
         a, b = self.frame_range()
-        self.render_btn.setText("Render frame %d" % a if a == b else "Render frames %d–%d" % (a, b))
+        self.render_btn.setText(tr("Render frame %d") % a if a == b else tr("Render frames %d–%d") % (a, b))
 
     def frame_range(self):
         rid = self.range_group.checkedId()
@@ -784,20 +863,20 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
 
     def pick_background(self):
         rgb = exporter.scene_background() or exporter.DEFAULT_SETTINGS["background"]
-        c = QtWidgets.QColorDialog.getColor(QtGui.QColor.fromRgbF(*rgb), self, "Background colour")
+        c = QtWidgets.QColorDialog.getColor(QtGui.QColor.fromRgbF(*rgb), self, tr("Background colour"))
         if c.isValid():
             exporter.set_scene_background([c.redF(), c.greenF(), c.blueF()])
             self._show_background()
 
     def browse_out(self):
-        d = QtWidgets.QFileDialog.getExistingDirectory(self, "Output folder", self.out_edit.text())
+        d = QtWidgets.QFileDialog.getExistingDirectory(self, tr("Output folder"), self.out_edit.text())
         if d:
             self.out_edit.setText(d)
             self.load_last_render()
 
     def browse_blender(self):
         start = "/Applications" if sys.platform == "darwin" else ""
-        p, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Choose Blender", start)
+        p, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr("Choose Blender"), start)
         if p:
             if p.endswith(".app"):
                 p = os.path.join(p, "Contents", "MacOS", "Blender")
@@ -816,32 +895,40 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             self.range_group.button(0 if current_only else 1).setChecked(True)
         if not self.run_check():
             if not all(r.fix for r in preflight.blocking(self.results)):
-                self.status("Fix the red items in step 2 first.")
+                self.status(tr("Fix the red items in step 2 first."))
                 return False
             if ask:
                 box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, "Toon Bridge",
-                                            "The check found problems it can fix for you.", parent=self)
-                go = box.addButton("Fix and render", QtWidgets.QMessageBox.AcceptRole)
+                                            tr("The check found problems it can fix for you."), parent=self)
+                go = box.addButton(tr("Fix and render"), QtWidgets.QMessageBox.AcceptRole)
                 box.addButton(QtWidgets.QMessageBox.Cancel)
                 box.exec()
                 if box.clickedButton() is not go:
                     return False
             if not self.fix_all():
-                self.status("Some problems need a manual fix (step 2).")
+                self.status(tr("Some problems need a manual fix (step 2)."))
                 return False
         start, end = self.frame_range()
         single = start == end
         root = self.out_edit.text() or exporter.default_shot_dir()
         shot_dir = os.path.join(root, "current_frame") if single else root
-        self.status("Exporting %s…" % ("frame %d" % start if single else "frames %d–%d" % (start, end)))
+        drive = missing_drive(shot_dir)
+        if drive:
+            self.status(tr("The drive %s is not connected, so the shot can't be written there. "
+                           "Plug it back in (or pick another output folder), then render again.") % drive)
+            return False
+        self.status(tr("Exporting frame %d…") % start if single else tr("Exporting frames %d–%d…") % (start, end))
         # No processEvents() here: pumping Qt events mid-command crashed Maya (see tests/ui_smoke.py).
         try:
             shot = exporter.export_shot(self.cam_combo.currentData(), start, end, shot_dir,
                                         self.settings(), objects=self._selected_objects())
         except Exception as exc:
-            self.status("Export failed: %s" % exc)
+            self.status(tr("Export failed: %s") % exc)
             return False
         self.last_shot_dir = shot_dir
+        return self._start_job(shot)
+
+    def _start_job(self, shot, status=None):
         preview = self.quality_group.checkedId() == 1
         self.job = launcher.BlenderJob(launcher.build_command(shot, preview=preview), self)
         self.job.message.connect(self._log)
@@ -852,9 +939,65 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self.viewer.fps = int(round(exporter._fps()))
         self.progress.setRange(0, 0)
         self._busy(True)
-        self.status("Blender is rendering…")
+        self.status(status or tr("Blender is rendering…"))
         self.job.start()
         return True
+
+    # ------------------------------------------------------------------ live light sync
+    def _live_toggled(self, on):
+        if on:
+            self._live_sig = exporter.light_signature()
+            self._live_dirty = 0.0
+            self._live_timer.start()
+            self.status(tr("Live light sync is on: change a light in Maya and this frame re-renders."))
+        else:
+            self._live_timer.stop()
+            self.status(tr("Live light sync is off."))
+
+    def _live_poll(self):
+        """Poll the lights; once a change has settled (no edits for ~0.4 s), re-render."""
+        try:
+            sig = exporter.light_signature()
+        except Exception:
+            return
+        if sig != self._live_sig:
+            self._live_sig = sig
+            self._live_dirty = time.time()
+            return
+        if self._live_dirty and time.time() - self._live_dirty > 0.35 and not (self.job and self.job.running()):
+            self._live_dirty = 0.0
+            self.live_render()
+
+    def live_render(self):
+        """Re-render the current frame with the current Maya lights. Reuses the last export of this
+        frame and camera (only the lights are rewritten); otherwise does a normal export first."""
+        frame = int(round(cmds.currentTime(q=True)))
+        root = self.out_edit.text() or exporter.default_shot_dir()
+        shot_dir = os.path.join(root, "current_frame")
+        shot_json = os.path.join(shot_dir, "shot.json")
+        drive = missing_drive(shot_dir)
+        if drive:
+            self.status(tr("Live light sync: the drive %s is not connected.") % drive)
+            return False
+        cam = (self.cam_combo.currentData() or "").split("|")[-1]
+        reuse = False
+        if os.path.isfile(shot_json) and os.path.isfile(os.path.join(shot_dir, "scene.abc")):
+            try:
+                with open(shot_json) as fh:
+                    old = json.load(fh)
+                reuse = (int(old["frame_start"]) == frame == int(old["frame_end"]) and
+                         old.get("camera", {}).get("name", "").split("|")[-1] == cam)
+            except (OSError, ValueError, KeyError):
+                reuse = False
+        if not reuse:
+            return self.render(current_only=True, ask=False)
+        try:
+            exporter.update_shot_lights(shot_json)
+        except Exception as exc:
+            self.status(tr("Live light sync failed: %s") % exc)
+            return False
+        self.last_shot_dir = shot_dir
+        return self._start_job(shot_json, status=tr("Lights changed: re-rendering frame %d…") % frame)
 
     def stop(self):
         if self.job:
@@ -864,7 +1007,7 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self.progress.setRange(0, max(1, total))
         self.progress.setValue(done)
         if total and done:
-            self.status("Blender is rendering: frame %d of %d" % (done, total))
+            self.status(tr("Blender is rendering: frame %d of %d") % (done, total))
 
     def _finished(self, ok, summary):
         self._busy(False)
@@ -886,30 +1029,30 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
 
     # ------------------------------------------------------------------ result
     def _build_result(self):
-        card = Card(4, "Result", "Play it here, or scrub it on the camera in the viewport.")
+        card = Card(4, tr("Result"), tr("Play it here, or scrub it on the camera in the viewport."))
         card.badge.setText("▶")
         card.number = "▶"
         self.viewer = FrameViewer()
         card.body.addWidget(self.viewer)
-        self.follow_chk = QtWidgets.QCheckBox("Follow the Maya timeline")
+        self.follow_chk = QtWidgets.QCheckBox(tr("Follow the Maya timeline"))
         self.follow_chk.setChecked(True)
         card.body.addWidget(self.follow_chk)
         grid = QtWidgets.QGridLayout()
         grid.setSpacing(6)
-        self.ip_btn = QtWidgets.QPushButton("Show in viewport")
+        self.ip_btn = QtWidgets.QPushButton(tr("Show in viewport"))
         self.ip_btn.setCheckable(True)
-        self.ip_btn.setToolTip("Puts the rendered frames on the camera as an image plane:\n"
-                               "look through the camera and scrub the timeline.")
+        self.ip_btn.setToolTip(tr("Puts the rendered frames on the camera as an image plane:\n"
+                                  "look through the camera and scrub the timeline."))
         self.ip_btn.toggled.connect(self.show_in_viewport)
-        self.rv_btn = QtWidgets.QPushButton("Render View")
+        self.rv_btn = QtWidgets.QPushButton(tr("Render View"))
         self.rv_btn.clicked.connect(self.to_render_view)
-        self.mp4_btn = QtWidgets.QPushButton("Export MP4…")
+        self.mp4_btn = QtWidgets.QPushButton(tr("Export MP4…"))
         self.mp4_btn.clicked.connect(lambda: self.export_mp4())
-        self.blend_btn = QtWidgets.QPushButton("Open in Blender")
+        self.blend_btn = QtWidgets.QPushButton(tr("Open in Blender"))
         self.blend_btn.clicked.connect(self.open_blend)
-        self.folder_btn = QtWidgets.QPushButton("Show files")
+        self.folder_btn = QtWidgets.QPushButton(tr("Show files"))
         self.folder_btn.clicked.connect(self.open_folder)
-        self.log_btn = QtWidgets.QPushButton("Log")
+        self.log_btn = QtWidgets.QPushButton(tr("Log"))
         self.log_btn.clicked.connect(self.show_log)
         for i, b in enumerate([self.ip_btn, self.rv_btn, self.mp4_btn, self.blend_btn, self.folder_btn, self.log_btn]):
             grid.addWidget(b, i // 3, i % 3)
@@ -933,7 +1076,7 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         n = self.viewer.load_folder(os.path.join(self.out_edit.text(), "frames"))
         self.last_shot_dir = self.out_edit.text() if n else None
         if n:
-            self.status("Showing your last render (%d frames)." % n)
+            self.status(tr("Showing your last render (%d frames).") % n)
         self._update_result_buttons()
         return n
 
@@ -943,7 +1086,7 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             parent = cmds.listRelatives(ip, parent=True)
             cmds.delete(parent or ip)
         if not on:
-            self.status("Removed the toon frames from the camera.")
+            self.status(tr("Removed the toon frames from the camera."))
             return None
         first = self.viewer.frames.get(min(self.viewer.frames)) if self.viewer.frames else None
         cam = self.cam_combo.currentData()
@@ -966,7 +1109,7 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             cmds.setAttr(cm, 0)
         near = cmds.getAttr(shape + ".nearClipPlane")
         cmds.setAttr(s + ".depth", max(near * 2.0, 0.2))  # in front of every object
-        self.status("Look through %s and scrub the timeline to see the toon frames." % exporter.short_name(cam))
+        self.status(tr("Look through %s and scrub the timeline to see the toon frames.") % exporter.short_name(cam))
         return s
 
     def to_render_view(self):
@@ -979,14 +1122,14 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
     def export_mp4(self, out_path=None):
         if not out_path:
             default = os.path.join(self._shot_dir(), "toon_shot.mp4")
-            out_path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Export MP4", default, "MP4 video (*.mp4)")
+            out_path, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("Export MP4"), default, tr("MP4 video (*.mp4)"))
             if not out_path:
                 return None
         cmd = launcher.video_command(self._frames_dir(), out_path, exporter._fps())
         self.video_job = launcher.BlenderJob(cmd, self)
         self.video_job.finished.connect(lambda ok, s, p=out_path: self.status(
-            ("✔ Saved %s" % p) if ok and os.path.isfile(p) else "MP4 export failed: %s" % s))
-        self.status("Writing MP4…")
+            ("✔ " + tr("Saved %s") % p) if ok and os.path.isfile(p) else tr("MP4 export failed: %s") % s))
+        self.status(tr("Writing MP4…"))
         self.video_job.start()
         return self.video_job
 
@@ -1004,10 +1147,10 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
 
     def show_log(self):
         box = QtWidgets.QDialog(self)
-        box.setWindowTitle("Toon Bridge log")
+        box.setWindowTitle(tr("Toon Bridge log"))
         box.resize(640, 420)
         lay = QtWidgets.QVBoxLayout(box)
-        t = QtWidgets.QPlainTextEdit("\n".join(self._log_lines) or "(nothing yet)")
+        t = QtWidgets.QPlainTextEdit("\n".join(self._log_lines) or tr("(nothing yet)"))
         t.setReadOnly(True)
         lay.addWidget(t)
         box.show()
@@ -1073,6 +1216,16 @@ def kill_jobs(jobs):
                 cmds.scriptJob(kill=j, force=True)
         except RuntimeError:
             pass
+
+
+def missing_drive(path):
+    """The external drive a path lives on, if that drive isn't mounted (e.g. /Volumes/Jerry unplugged); else None."""
+    parts = os.path.abspath(path).split(os.sep)
+    if len(parts) > 2 and parts[1] == "Volumes":
+        drive = os.sep.join(parts[:3])
+        if not os.path.isdir(drive):
+            return drive
+    return None
 
 
 _panel = None

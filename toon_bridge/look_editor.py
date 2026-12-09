@@ -24,6 +24,7 @@ except ImportError:
     from PySide2 import QtCore, QtGui, QtWidgets
 
 from . import exporter, launcher, lookdefs
+from .i18n import tr
 from . import graph_model as gm
 from .ui import QSS, ACCENT, Combo, DoubleSpinBox, SpinBox, segmented
 
@@ -33,6 +34,7 @@ LOOKS_JSON = os.path.join(REPO, "blender", "looks.json")
 WORK = os.path.join(tempfile.gettempdir(), "toon_bridge_look_editor")
 
 # node id -> (title, category, column, row). Two rows, read left to right like Blender.
+# Titles and HELP are English keys; they go through tr() where they are shown.
 LAYOUT = {
     "light": ("Light", "shader", 0, 1),
     "base": ("Base Colour", "input", 3, 0),
@@ -87,7 +89,7 @@ class ColorButton(QtWidgets.QPushButton):
         self.setStyleSheet("background:%s; border:1px solid #555; border-radius:5px;" % _qcolor(self.rgb).name())
 
     def _pick(self):
-        c = QtWidgets.QColorDialog.getColor(_qcolor(self.rgb), self, "Colour")
+        c = QtWidgets.QColorDialog.getColor(_qcolor(self.rgb), self, tr("Colour"))
         if c.isValid():
             self.set_color([c.redF(), c.greenF(), c.blueF()])
             self.changed.emit(self.rgb)
@@ -275,7 +277,7 @@ class NodeItem(QtWidgets.QGraphicsObject):
         p.setFont(f)
         p.setPen(QtGui.QColor("#c9c6cc" if not dim else "#6f6d74"))
         p.drawText(QtCore.QRectF(10, 30, NODE_W - 20, 26), QtCore.Qt.AlignLeft | QtCore.Qt.TextWordWrap,
-                   "off" if dim else self.summary)
+                   tr("off") if dim else self.summary)
         if isinstance(self.swatch, list) and self.swatch and isinstance(self.swatch[0], list) and not dim:
             strip = QtCore.QRectF(10, 62, NODE_W - 20, 16)
             order = sorted(self.swatch, key=lambda b: b[0])
@@ -322,7 +324,7 @@ class NodeGraph(QtWidgets.QGraphicsView):
         defs["s2rgb"] = STR[1:]
         defs["mult"] = MULT[1:]
         for key, (title, cat, col, row) in defs.items():
-            it = NodeItem(key, title, cat, key in lookdefs.OPTIONAL)
+            it = NodeItem(key, tr(title), cat, key in lookdefs.OPTIONAL)
             it.setPos(20 + col * COL_W, 20 + row * ROW_H)
             it.clicked.connect(self.nodeClicked)
             it.toggled.connect(self.nodeToggled)
@@ -399,34 +401,35 @@ class NodeGraph(QtWidgets.QGraphicsView):
 def summary(key, lk):
     """Short text (and swatch) shown inside each node."""
     if key == "light":
-        return "Diffuse BSDF, white", None
+        return tr("Diffuse BSDF, white"), None
     if key == "s2rgb":
-        return "how lit: 0 to 1", None
+        return tr("how lit: 0 to 1"), None
     if key == "base":
-        return ("the object's Maya colour", None) if lk["base_color"] == "maya" else ("fixed colour", lk["base_color"])
+        return (tr("the object's Maya colour"), None) if lk["base_color"] == "maya" else (tr("fixed colour"), lk["base_color"])
     if key == "bands":
-        return "%d bands, constant" % len(lk["bands"]), [list(b) for b in lk["bands"]]
+        return tr("%d bands, constant") % len(lk["bands"]), [list(b) for b in lk["bands"]]
     if key == "mult":
-        return "multiply", None
+        return tr("multiply"), None
     if key == "saturation":
         return "× %.2f" % lk["saturation"], None
     if key == "specular":
         sp = lk["specular"]
-        return "rough %.2f, cut %.2f" % (sp["roughness"], sp["threshold"]), sp["color"]
+        return tr("rough %.2f, cut %.2f") % (sp["roughness"], sp["threshold"]), sp["color"]
     if key == "halftone":
         ht = lk["halftone"]
-        return "%d dots / screen, below %.2f" % (ht["per_screen"], ht["below"]), ht.get("color")
+        return tr("%d dots / screen, below %.2f") % (ht["per_screen"], ht["below"]), ht.get("color")
     if key == "hatching":
         hc = lk["hatching"]
-        return "%d lines, below %.2f" % (hc["per_screen"], hc["below"]), hc["color"]
+        return tr("%d lines, below %.2f") % (hc["per_screen"], hc["below"]), hc["color"]
     if key == "rim":
         r = lk["rim"]
-        return "%s at %.2f" % (r.get("mode", "add"), r["threshold"]), r["color"]
+        mode = tr("replace") if r.get("mode", "add") == "replace" else tr("add")
+        return tr("%s at %.2f") % (mode, r["threshold"]), r["color"]
     if key == "outline":
         o = lk["outline"]
-        return "%.2f cm shell, 3D line style" % o["width_cm"], o["color"]
+        return tr("%.2f cm shell, 3D line style") % o["width_cm"], o["color"]
     if key == "output":
-        return "colours reach the image as is", None
+        return tr("colours reach the image as is"), None
     return "", None
 
 
@@ -436,11 +439,12 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
     FULL_HINT = ("The real EEVEE node tree. Drag a number on a node to scrub it, click it to type. Drag from an "
                  "output to an input to connect. Right-click or Shift+A adds nodes; Ctrl+G groups, Tab enters a "
                  "group, Ctrl+J frames; right-click a wire for a reroute. X deletes, F frames all, Ctrl+Z undoes.")
+    # shown through tr(self.FULL_HINT)
 
     def __init__(self, looks_path=LOOKS_JSON, parent=None):
         super().__init__(parent)
         self.setObjectName(WINDOW)
-        self.setWindowTitle("Toon Bridge — Look Editor")
+        self.setWindowTitle("Toon Bridge — " + tr("Look Editor"))
         self.setStyleSheet(QSS)
         self.looks_path = looks_path
         self.selected = "bands"
@@ -461,7 +465,7 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self.title_lbl = QtWidgets.QLabel("")
         self.title_lbl.setStyleSheet("font-size:16px; font-weight:800;")
         top.addWidget(self.title_lbl, 1)
-        mode_w, self.view_group = segmented(["Simple controls", "Full node graph"])
+        mode_w, self.view_group = segmented([tr("Simple controls"), tr("Full node graph")])
         for b in self.view_group.buttons():
             b.setMinimumWidth(b.fontMetrics().horizontalAdvance(b.text()) + 30)
         self.view_group.idToggled.connect(lambda i, on: on and self.set_full_mode(i == 1))
@@ -477,7 +481,7 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         bl.setContentsMargins(10, 6, 10, 6)
         self.banner_lbl = QtWidgets.QLabel("")
         self.banner_lbl.setWordWrap(True)
-        self.reset_btn = QtWidgets.QPushButton("Reset to simple controls")
+        self.reset_btn = QtWidgets.QPushButton(tr("Reset to simple controls"))
         self.reset_btn.clicked.connect(self.reset_to_simple)
         bl.addWidget(self.banner_lbl, 1)
         bl.addWidget(self.reset_btn)
@@ -503,9 +507,9 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         bottom = QtWidgets.QHBoxLayout()
         self.dirty_lbl = QtWidgets.QLabel("")
         self.dirty_lbl.setProperty("muted", True)
-        self.revert_btn = QtWidgets.QPushButton("Revert")
+        self.revert_btn = QtWidgets.QPushButton(tr("Revert"))
         self.revert_btn.clicked.connect(self.revert)
-        self.save_btn = QtWidgets.QPushButton("Save looks")
+        self.save_btn = QtWidgets.QPushButton(tr("Save looks"))
         self.save_btn.setObjectName("primary")
         self.save_btn.clicked.connect(self.save)
         bottom.addWidget(self.dirty_lbl, 1)
@@ -533,13 +537,30 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
     def look(self):
         return self.looks[self.name]
 
+    def editor_state(self):
+        """Unsaved edits and what is on screen, to rebuild the window (e.g. in another language)."""
+        return {"looks": copy.deepcopy(self.looks), "saved": copy.deepcopy(self.saved_looks),
+                "name": self.name, "node": self.selected, "full": self.full_mode,
+                "frame_preview": self.mode_group.checkedId() == 1}
+
+    def restore_editor_state(self, st):
+        self.looks, self.saved_looks = st["looks"], st["saved"]
+        self.name = st["name"] if st["name"] in self.looks else next(iter(self.looks))
+        self.selected = st["node"]
+        self.mode_group.button(1 if st["frame_preview"] else 0).setChecked(True)
+        self._fill_library()
+        self.select_look(self.name)
+        if st["full"]:
+            self.view_group.button(1).setChecked(True)
+        return self
+
     def is_dirty(self):
         return self.looks != self.saved_looks
 
     def _changed(self, preview=True):
         self.graph.update_from(self.look(), self.selected)
         d = self.is_dirty()
-        self.dirty_lbl.setText("● Unsaved changes" if d else "Saved")
+        self.dirty_lbl.setText("● " + tr("Unsaved changes") if d else tr("Saved"))
         self.dirty_lbl.setStyleSheet("color:%s;" % ("#f5b83d" if d else "#9a979f"))
         self.save_btn.setEnabled(d)
         self.revert_btn.setEnabled(d)
@@ -554,7 +575,7 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             json.dump(out, f, indent=2)
         self.saved_looks = copy.deepcopy(self.looks)
         self._changed(preview=False)
-        self.status("Saved %d looks to %s. The next render uses them." % (len(self.looks), os.path.basename(path or self.looks_path)))
+        self.status(tr("Saved %d looks to %s. The next render uses them.") % (len(self.looks), os.path.basename(path or self.looks_path)))
         self.saved.emit()
 
     def revert(self):
@@ -570,7 +591,7 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         w.setFixedWidth(230)
         lay = QtWidgets.QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
-        t = QtWidgets.QLabel("Looks")
+        t = QtWidgets.QLabel(tr("Looks"))
         t.setObjectName("stepTitle")
         lay.addWidget(t)
         self.look_list = QtWidgets.QListWidget()
@@ -584,7 +605,7 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         row = QtWidgets.QGridLayout()
         for i, (text, fn) in enumerate([("Duplicate", self.duplicate), ("New", self.new_look),
                                         ("Rename", self.rename), ("Delete", self.delete)]):
-            b = QtWidgets.QPushButton(text)
+            b = QtWidgets.QPushButton(tr(text))
             b.clicked.connect(fn)
             row.addWidget(b, i // 2, i % 2)
         lay.addLayout(row)
@@ -595,7 +616,7 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self.look_list.blockSignals(True)
         self.look_list.clear()
         for k, v in self.looks.items():
-            it = QtWidgets.QListWidgetItem("%s\n%s" % (v["label"], k))
+            it = QtWidgets.QListWidgetItem("%s\n%s" % (tr(v["label"]), k))
             it.setData(QtCore.Qt.UserRole, k)
             self.look_list.addItem(it)
             if k == self.name:
@@ -613,7 +634,7 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
     def duplicate(self):
         new = self._unique(self.name + "_copy")
         self.looks[new] = copy.deepcopy(self.look())
-        self.looks[new]["label"] = self.look()["label"] + " (copy)"
+        self.looks[new]["label"] = tr(self.look()["label"]) + tr(" (copy)")
         self.name = new
         self._fill_library()
         self.select_look(new)
@@ -621,14 +642,14 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
 
     def new_look(self):
         new = self._unique("my_look")
-        self.looks[new] = lookdefs.normalize({"label": "My look"})
+        self.looks[new] = lookdefs.normalize({"label": tr("My look")})
         self.name = new
         self._fill_library()
         self.select_look(new)
         return new
 
     def rename(self):
-        label, ok = QtWidgets.QInputDialog.getText(self, "Rename look", "Name shown in Maya:", text=self.look()["label"])
+        label, ok = QtWidgets.QInputDialog.getText(self, tr("Rename look"), tr("Name shown in Maya:"), text=tr(self.look()["label"]))
         if ok and label:
             self.look()["label"] = label
             self._fill_library()
@@ -637,8 +658,8 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
     def delete(self):
         if len(self.looks) <= 1:
             return
-        if QtWidgets.QMessageBox.question(self, "Delete look", "Delete '%s'? Objects using it will fall back to "
-                                          "toon_auto when rendered." % self.look()["label"]) != QtWidgets.QMessageBox.Yes:
+        if QtWidgets.QMessageBox.question(self, tr("Delete look"), tr("Delete '%s'? Objects using it will fall back to "
+                                          "toon_auto when rendered.") % tr(self.look()["label"])) != QtWidgets.QMessageBox.Yes:
             return
         del self.looks[self.name]
         self.name = next(iter(self.looks))
@@ -649,7 +670,7 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         if not name or name not in self.looks:
             return
         self.name = name
-        self.title_lbl.setText("%s  ·  %s" % (self.look()["label"], name))
+        self.title_lbl.setText("%s  ·  %s" % (tr(self.look()["label"]), name))
         self.src_chk.blockSignals(True)
         self.src_chk.setChecked(self.look().get("source") == "blend")
         self.src_chk.blockSignals(False)
@@ -665,7 +686,7 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self.stack.setCurrentIndex(1 if full else 0)
         self.right_stack.setCurrentIndex(1 if full else 0)
         self.hint_lbl.setText(
-            self.FULL_HINT if full else "Click a node to edit it. The dot in a node's header switches it on or off.")
+            tr(self.FULL_HINT) if full else tr("Click a node to edit it. The dot in a node's header switches it on or off."))
         if full:
             self._load_full_graph()
         self._update_banner()
@@ -673,11 +694,11 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
     def _update_banner(self):
         has = bool(self.look().get("graph"))
         if self.full_mode:
-            self.banner_lbl.setText("This look renders from this node graph." if has else
-                                    "Blender's graph for this look. Your first edit makes it this look's own graph.")
+            self.banner_lbl.setText(tr("This look renders from this node graph.") if has else
+                                    tr("Blender's graph for this look. Your first edit makes it this look's own graph."))
         else:
-            self.banner_lbl.setText("This look renders from its own full node graph, so the simple controls "
-                                    "don't apply to it.")
+            self.banner_lbl.setText(tr("This look renders from its own full node graph, so the simple controls "
+                                       "don't apply to it."))
         self.banner.setVisible(has or self.full_mode)
         self.reset_btn.setVisible(has)
         self.graph.setEnabled(not (has and not self.full_mode))
@@ -704,8 +725,8 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             self.preview_timer.start(400)
 
     def reset_to_simple(self):
-        if QtWidgets.QMessageBox.question(self, "Reset look", "Drop this look's own node graph and go back to "
-                                          "the simple controls?") != QtWidgets.QMessageBox.Yes:
+        if QtWidgets.QMessageBox.question(self, tr("Reset look"), tr("Drop this look's own node graph and go back to "
+                                          "the simple controls?")) != QtWidgets.QMessageBox.Yes:
             return
         self.look().pop("graph", None)
         self._update_banner()
@@ -729,7 +750,7 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self.sync_job.finished.connect(lambda ok, s, r=resp, o=out, v=version, n=name, a=adopt:
                                        self._sync_done(ok, s, r, o, v, n, a))
         if preview:
-            self.preview_status.setText("Rendering…")
+            self.preview_status.setText(tr("Rendering…"))
         self.sync_job.start()
         return self.sync_job
 
@@ -737,7 +758,7 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         if ok and os.path.isfile(resp) and name == self.name:
             data = json.load(open(resp))
             for p in data.get("problems", []):
-                self.status("Blender: %s" % p)
+                self.status(tr("Blender: %s") % p)
             canonical = data["graph"]
             if self.full_mode and version == self._graph_version and (adopt or self.look().get("graph")):
                 before = self._structure(self.full.root)
@@ -765,10 +786,10 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
     def _path_changed(self, path):
         self.node_inspector.show_node("")
         if path:
-            self.hint_lbl.setText("Inside node group  %s  ›  %s.   Tab or right-click → Leave group to go back."
+            self.hint_lbl.setText(tr("Inside node group  %s  ›  %s.   Tab or right-click → Leave group to go back.")
                                   % (self.name, "  ›  ".join(path)))
         else:
-            self.hint_lbl.setText(self.FULL_HINT)
+            self.hint_lbl.setText(tr(self.FULL_HINT))
 
     # ------------------------------------------------------------ right side
     def _build_right(self):
@@ -777,15 +798,15 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         lay = QtWidgets.QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
         head = QtWidgets.QHBoxLayout()
-        t = QtWidgets.QLabel("Preview")
+        t = QtWidgets.QLabel(tr("Preview"))
         t.setObjectName("stepTitle")
         head.addWidget(t)
         head.addStretch(1)
-        mode_w, self.mode_group = segmented(["Swatch", "This frame"])
+        mode_w, self.mode_group = segmented([tr("Swatch"), tr("This frame")])
         self.mode_group.idToggled.connect(lambda _i, on: on and self.preview_timer.start(50))
         head.addWidget(mode_w)
         lay.addLayout(head)
-        self.preview = QtWidgets.QLabel("Rendering…")
+        self.preview = QtWidgets.QLabel(tr("Rendering…"))
         self.preview.setAlignment(QtCore.Qt.AlignCenter)
         self.preview.setFixedHeight(236)
         self.preview.setStyleSheet("background:#1b1b1d; color:#6f6d74; border-radius:8px;")
@@ -812,9 +833,9 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         sl.addStretch(1)
         self.right_stack.addWidget(simple)
         lay.addWidget(self.right_stack, 1)
-        self.src_chk = QtWidgets.QCheckBox("Use the version hand-edited in look_library.blend")
-        self.src_chk.setToolTip("For node trees changed in Blender's own node editor. Then this editor's\n"
-                                "settings are kept but not used for rendering this look.")
+        self.src_chk = QtWidgets.QCheckBox(tr("Use the version hand-edited in look_library.blend"))
+        self.src_chk.setToolTip(tr("For node trees changed in Blender's own node editor. Then this editor's\n"
+                                   "settings are kept but not used for rendering this look."))
         self.src_chk.toggled.connect(self._toggle_source)
         lay.addWidget(self.src_chk)
         self.status_lbl = QtWidgets.QLabel("")
@@ -839,9 +860,9 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
     def select_node(self, key):
         self.selected = key
         titles = dict((k, v[0]) for k, v in LAYOUT.items())
-        titles.update({"s2rgb": "Shader to RGB", "mult": "Base × Bands"})
-        self.node_title.setText(titles.get(key, key))
-        self.node_help.setText(HELP.get(key, ""))
+        titles.update({"s2rgb": STR[1], "mult": MULT[1]})
+        self.node_title.setText(tr(titles.get(key, key)))
+        self.node_help.setText(tr(HELP.get(key, "")))
         self._clear_inspector()
         build = getattr(self, "_inspect_" + key, None)
         if build:
@@ -869,7 +890,7 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             d = d[k]
         s.setValue(float(d))
         s.valueChanged.connect(lambda v, p=path: self._set(p, v))
-        self.inspector.addRow(label, s)
+        self.inspector.addRow(tr(label), s)
         return s
 
     def _color(self, label, path):
@@ -878,11 +899,11 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             d = d[k]
         b = ColorButton(d or [0, 0, 0])
         b.changed.connect(lambda rgb, p=path: self._set(p, rgb))
-        self.inspector.addRow(label, b)
+        self.inspector.addRow(tr(label), b)
         return b
 
     def _enable_row(self, key):
-        c = QtWidgets.QCheckBox("On")
+        c = QtWidgets.QCheckBox(tr("On"))
         c.setChecked(bool(self.look()[key].get("enabled")))
         c.toggled.connect(lambda on, k=key: (self._set([k, "enabled"], on), self.select_node(k)))
         self.inspector.addRow("", c)
@@ -890,14 +911,14 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
 
     def _inspect_base(self, lk):
         combo = Combo()
-        combo.addItem("The object's Maya colour", "maya")
-        combo.addItem("A fixed colour", "fixed")
+        combo.addItem(tr("The object's Maya colour"), "maya")
+        combo.addItem(tr("A fixed colour"), "fixed")
         combo.setCurrentIndex(0 if lk["base_color"] == "maya" else 1)
-        self.inspector.addRow("Colour from", combo)
+        self.inspector.addRow(tr("Colour from"), combo)
         btn = ColorButton(lk["base_color"] if lk["base_color"] != "maya" else [0.85, 0.55, 0.45])
         btn.setEnabled(lk["base_color"] != "maya")
         btn.changed.connect(lambda rgb: self._set(["base_color"], rgb))
-        self.inspector.addRow("Colour", btn)
+        self.inspector.addRow(tr("Colour"), btn)
 
         def mode(_i):
             maya = combo.currentData() == "maya"
@@ -909,14 +930,14 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self.ramp = RampEditor()
         self.ramp.set_bands(lk["bands"])
         self.inspector.addRow(self.ramp)
-        hint = QtWidgets.QLabel("Drag a stop to move it, double-click the bar to add one.")
+        hint = QtWidgets.QLabel(tr("Drag a stop to move it, double-click the bar to add one."))
         hint.setProperty("muted", True)
         self.inspector.addRow(hint)
         self.stop_pos = Slider(0, 1, 3)
         self.stop_col = ColorButton()
-        rm = QtWidgets.QPushButton("Remove stop")
-        self.inspector.addRow("Position", self.stop_pos)
-        self.inspector.addRow("Colour", self.stop_col)
+        rm = QtWidgets.QPushButton(tr("Remove stop"))
+        self.inspector.addRow(tr("Position"), self.stop_pos)
+        self.inspector.addRow(tr("Colour"), self.stop_col)
         self.inspector.addRow("", rm)
 
         def show_stop(i):
@@ -971,14 +992,14 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self._slider("Biggest dot", ["halftone", "max_dot"], 0.0, 0.75)
         self._slider("Angle", ["halftone", "angle"], 0, 90, 0)
         combo = Combo()
-        combo.addItem("Darker base colour", "dark")
-        combo.addItem("A fixed colour", "fixed")
+        combo.addItem(tr("Darker base colour"), "dark")
+        combo.addItem(tr("A fixed colour"), "fixed")
         fixed = bool(lk["halftone"].get("color"))
         combo.setCurrentIndex(1 if fixed else 0)
-        self.inspector.addRow("Dot colour", combo)
+        self.inspector.addRow(tr("Dot colour"), combo)
         dark = self._slider("Darkness", ["halftone", "darken"], 0.0, 1.0)
         btn = ColorButton(lk["halftone"].get("color") or [0.2, 0.1, 0.3])
-        self.inspector.addRow("Colour", btn)
+        self.inspector.addRow(tr("Colour"), btn)
         dark.setEnabled(not fixed)
         btn.setEnabled(fixed)
         btn.changed.connect(lambda rgb: self._set(["halftone", "color"], rgb))
@@ -1003,11 +1024,11 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self._slider("Edge at", ["rim", "threshold"], 0.0, 1.0)
         self._color("Colour", ["rim", "color"])
         combo = Combo()
-        combo.addItem("Add light", "add")
-        combo.addItem("Replace colour", "replace")
+        combo.addItem(tr("Add light"), "add")
+        combo.addItem(tr("Replace colour"), "replace")
         combo.setCurrentIndex(0 if lk["rim"].get("mode", "add") == "add" else 1)
         combo.currentIndexChanged.connect(lambda _i: self._set(["rim", "mode"], combo.currentData()))
-        self.inspector.addRow("Mode", combo)
+        self.inspector.addRow(tr("Mode"), combo)
 
     def _inspect_outline(self, lk):
         self._enable_row("outline")
@@ -1030,9 +1051,9 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             else:
                 return self.sync(preview=True)
         except Exception as exc:
-            self.preview_status.setText("Preview failed: %s" % exc)
+            self.preview_status.setText(tr("Preview failed: %s") % exc)
             return None
-        self.preview_status.setText("Rendering…")
+        self.preview_status.setText(tr("Rendering…"))
         self.preview_job = launcher.BlenderJob(cmd, self)
         self.preview_job.finished.connect(lambda ok, s, o=out: self._preview_done(ok, s, o))
         self.preview_job.frame_done.connect(lambda _f, p: setattr(self, "_shot_png", p))
@@ -1047,8 +1068,8 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         cam = p.cam_combo.currentData() if p else (exporter.render_cameras() or [None])[0]
         problems = preflight.blocking(preflight.run_all(camera=cam))
         if problems:      # e.g. duplicate names: Alembic cannot export them
-            raise RuntimeError("the scene check found a problem (%s). Fix it in the panel's step 2, "
-                               "or use Swatch." % problems[0].title.lower())
+            raise RuntimeError(tr("the scene check found a problem (%s). Fix it in the panel's step 2, "
+                                  "or use Swatch.") % tr(problems[0].title).lower())
         looks_file = os.path.join(WORK, "looks_unsaved.json")
         with open(looks_file, "w") as f:
             json.dump(self.looks, f)
@@ -1066,10 +1087,11 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
             self.preview.setPixmap(pm.scaled(self.preview.size(), QtCore.Qt.KeepAspectRatio,
                                              QtCore.Qt.SmoothTransformation))
             self.last_preview = out
-            self.preview_status.setText("Preview of '%s'%s" % (
-                self.look()["label"], " in this frame" if self.mode_group.checkedId() == 1 else ""))
+            self.preview_status.setText(
+                (tr("Preview of '%s' in this frame") if self.mode_group.checkedId() == 1 else tr("Preview of '%s'"))
+                % tr(self.look()["label"]))
         else:
-            self.preview_status.setText("Preview failed: %s" % summary_text)
+            self.preview_status.setText(tr("Preview failed: %s") % summary_text)
         if self._preview_again:
             self.render_preview()
 

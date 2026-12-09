@@ -211,6 +211,7 @@ class BlenderJob(QtCore.QObject):
             self._line(self._buf)
             self._buf = ""
         ok = code == 0 and not self.fatal
-        summary = "%d frame(s) rendered" % len(self.frames) if ok else \
-            "Blender failed (exit %s): %s" % (code, (self.fatal or self.errors or ["see log"])[-1])
+        from .i18n import tr
+        summary = tr("%d frame(s) rendered") % len(self.frames) if ok else \
+            tr("Blender failed (exit %s): %s") % (code, (self.fatal or self.errors or [tr("see log")])[-1])
         self.finished.emit(ok, summary)

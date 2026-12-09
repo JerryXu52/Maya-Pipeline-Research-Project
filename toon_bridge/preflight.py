@@ -4,11 +4,15 @@ This is Idea 2 from the proposal, scoped to what the bridge needs. Each check
 returns a Result with a status (ok / warn / error), the offending nodes so
 the UI can select them, and an optional fix. A fix must be safe: it only
 touches what the check reported and never edits referenced nodes.
+
+Titles are English keys (the panel matches on them and shows tr(title));
+summaries and fix labels are already in the user's language.
 """
 import maya.cmds as cmds
 
 from . import exporter, launcher
 from . import looks as looks_mod
+from .i18n import tr
 
 OK, WARN, ERROR = "ok", "warn", "error"
 
@@ -30,14 +34,14 @@ def check_blender():
     path = launcher.find_blender()
     if path:
         return Result("Blender found", OK, path)
-    return Result("Blender found", ERROR, "Set the Blender path in Settings.")
+    return Result("Blender found", ERROR, tr("Set the Blender path in Settings."))
 
 
 def check_camera(camera):
     if not camera or not cmds.objExists(camera):
-        return Result("Render camera", ERROR, "No camera chosen.")
+        return Result("Render camera", ERROR, tr("No camera chosen."))
     if camera.split("|")[-1] == "persp":
-        return Result("Render camera", WARN, "Rendering the persp camera; a shot camera is safer.", [camera])
+        return Result("Render camera", WARN, tr("Rendering the persp camera; a shot camera is safer."), [camera])
     return Result("Render camera", OK, camera.split("|")[-1])
 
 
@@ -48,7 +52,7 @@ def check_unique_names(meshes):
         seen.setdefault(exporter.short_name(t), []).append(t)
     dupes = [t for ts in seen.values() if len(ts) > 1 for t in ts]
     if not dupes:
-        return Result("Unique object names", OK, "%d meshes" % len(meshes))
+        return Result("Unique object names", OK, tr("%d meshes") % len(meshes))
 
     def fix():
         groups = {}
@@ -61,8 +65,8 @@ def check_unique_names(meshes):
                     continue
                 cmds.rename(t, "%s_%d" % (name.split(":")[-1], i))
     return Result("Unique object names", ERROR,
-                  "%d meshes share a name; Blender would not know which look goes where." % len(dupes),
-                  dupes, fix, "Rename with suffix")
+                  tr("%d meshes share a name; Blender would not know which look goes where.") % len(dupes),
+                  dupes, fix, tr("Rename with suffix"))
 
 
 def check_looks(meshes):
@@ -70,12 +74,14 @@ def check_looks(meshes):
     untagged = [t for t in meshes if not looks_mod.get_look(t)]
     unknown = [t for t in meshes if looks_mod.get_look(t) and looks_mod.get_look(t) not in library]
     if unknown:
-        return Result("Looks assigned", ERROR, "%d meshes use a look that is not in the library." % len(unknown),
-                      unknown, lambda: looks_mod.assign(looks_mod.DEFAULT_LOOK, unknown, source="auto"), "Set to toon_auto")
+        return Result("Looks assigned", ERROR, tr("%d meshes use a look that is not in the library.") % len(unknown),
+                      unknown, lambda: looks_mod.assign(looks_mod.DEFAULT_LOOK, unknown, source="auto"),
+                      tr("Set to toon_auto"))
     if untagged:
-        return Result("Looks assigned", WARN, "%d meshes have no look; they will use toon_auto." % len(untagged),
-                      untagged, lambda: looks_mod.assign(looks_mod.DEFAULT_LOOK, untagged, source="auto"), "Tag as toon_auto")
-    return Result("Looks assigned", OK, "every mesh has a look")
+        return Result("Looks assigned", WARN, tr("%d meshes have no look; they will use toon_auto.") % len(untagged),
+                      untagged, lambda: looks_mod.assign(looks_mod.DEFAULT_LOOK, untagged, source="auto"),
+                      tr("Tag as toon_auto"))
+    return Result("Looks assigned", OK, tr("every mesh has a look"))
 
 
 def check_negative_scale(meshes):
@@ -89,7 +95,7 @@ def check_negative_scale(meshes):
         if det < 0:
             bad.append(t)
     if bad:
-        return Result("No negative scale", WARN, "%d meshes are mirrored; outlines may render inside out." % len(bad), bad)
+        return Result("No negative scale", WARN, tr("%d meshes are mirrored; outlines may render inside out.") % len(bad), bad)
     return Result("No negative scale", OK, "")
 
 
@@ -102,15 +108,15 @@ def check_lights():
             l = cmds.directionalLight(name="toonKeyLightShape", intensity=1.0)
             t = cmds.listRelatives(l, parent=True)[0]
             cmds.rotate(-50, -40, 0, t)
-        return Result("Key light", WARN, "No directional light: Blender will add a default sun.",
-                      fix=fix, fix_label="Add directional light")
+        return Result("Key light", WARN, tr("No directional light: Blender will add a default sun."),
+                      fix=fix, fix_label=tr("Add directional light"))
     other = [t for k, ts in kinds.items() if k not in exporter.LIGHT_TYPES for t in ts]
     approx = kinds.get("pointLight", []) + kinds.get("spotLight", []) + kinds.get("areaLight", [])
     if other:
-        return Result("Key light", WARN, "%d lights are not converted (e.g. Arnold lights)." % len(other), other)
+        return Result("Key light", WARN, tr("%d lights are not converted (e.g. Arnold lights).") % len(other), other)
     if approx:
-        return Result("Key light", WARN, "Point/spot/area intensity is approximate; directional is exact.", approx)
-    return Result("Key light", OK, "%d directional" % len(kinds["directionalLight"]))
+        return Result("Key light", WARN, tr("Point/spot/area intensity is approximate; directional is exact."), approx)
+    return Result("Key light", OK, tr("%d directional") % len(kinds["directionalLight"]))
 
 
 def check_textures(meshes):
@@ -127,17 +133,17 @@ def check_textures(meshes):
             continue
         (used if looks_mod.object_texture(t) else missing).append(t)
     if missing:
-        return Result("Textures", WARN, "%d textured meshes: colour map not found (or UDIM); they use grey." % len(missing),
+        return Result("Textures", WARN, tr("%d textured meshes: colour map not found; they use grey.") % len(missing),
                       missing)
     if used:
-        return Result("Textures", OK, "%d meshes send their colour map" % len(used))
-    return Result("Textures", OK, "flat colours")
+        return Result("Textures", OK, tr("%d meshes send their colour map") % len(used))
+    return Result("Textures", OK, tr("flat colours"))
 
 
 def run_all(camera=None, objects=None):
     meshes = looks_mod.mesh_transforms(objects)
     if not meshes:
-        return [Result("Meshes to send", ERROR, "No visible meshes.")]
+        return [Result("Meshes to send", ERROR, tr("No visible meshes."))]
     return [
         check_blender(),
         check_camera(camera),
