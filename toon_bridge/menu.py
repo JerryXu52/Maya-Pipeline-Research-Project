@@ -84,10 +84,10 @@ def set_language(code):
         p, busy = None, False
     if busy:
         p.status(tr("Wait for the render to finish before changing the language."))
-        ui.show_language(p.lang_group)
+        ui.show_language(p.lang_btn)
         try:
             if look_editor.editor() is not None:
-                ui.show_language(look_editor.editor().lang_group)
+                ui.show_language(look_editor.editor().lang_btn)
         except RuntimeError:
             pass
         return False

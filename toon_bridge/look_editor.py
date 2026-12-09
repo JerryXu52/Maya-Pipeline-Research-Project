@@ -457,13 +457,6 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
 
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(10, 10, 10, 10)
-        outer.setSpacing(8)
-        from .ui import language_bar
-        bar_row = QtWidgets.QHBoxLayout()
-        bar_row.addStretch(1)
-        self.lang_bar, self.lang_group = language_bar(self.switch_language)
-        bar_row.addWidget(self.lang_bar)
-        outer.addLayout(bar_row)
         root = QtWidgets.QHBoxLayout()
         root.setSpacing(10)
         outer.addLayout(root, 1)
@@ -480,6 +473,10 @@ class LookEditor(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self.view_group.idToggled.connect(lambda i, on: on and self.set_full_mode(i == 1))
         top.addWidget(mode_w)
         mid.addLayout(top)
+        from .ui import language_button
+        self.lang_btn = language_button(self.switch_language)
+        top.addSpacing(8)
+        top.addWidget(self.lang_btn)
         self.hint_lbl = QtWidgets.QLabel("")
         self.hint_lbl.setProperty("muted", True)
         self.hint_lbl.setWordWrap(True)

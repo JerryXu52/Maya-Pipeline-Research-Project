@@ -165,41 +165,45 @@ class Card(QtWidgets.QFrame):
         self.badge.style().polish(self.badge)
 
 
-LANGUAGE_LABEL = "🌐  Language · 语言 · Idioma"     # in every language, so it can always be found
+LANGUAGE_TIP = "Language · 语言 · Idioma"      # in every language, so it can always be found
+SHORT_NAMES = {"en": "EN", "zh_CN": "中文", "es": "ES"}
 
 
-def language_bar(on_pick, parent=None):
-    """'Language' and one button per language; the current one is lit. Returns (widget, QButtonGroup).
+def language_button(on_pick, parent=None):
+    """A small chip, e.g. '🌐 中文 ▾', that opens a menu of the languages.
 
-    on_pick(code) runs on the next event-loop turn: switching rebuilds the window the bar
-    sits in, which must not happen inside the bar's own click signal.
+    on_pick(code) runs on the next event-loop turn: switching rebuilds the window the chip
+    sits in, which must not happen inside the chip's own menu signal.
     """
-    w = QtWidgets.QFrame(parent)
-    w.setObjectName("langBar")
-    w.setStyleSheet("QFrame#langBar{background:#2f2f33;border:1px solid #3a3a40;border-radius:8px;}")
-    lay = QtWidgets.QHBoxLayout(w)
-    lay.setContentsMargins(10, 6, 6, 6)
-    lbl = QtWidgets.QLabel(LANGUAGE_LABEL)
-    lbl.setStyleSheet("font-weight:600;")
-    lay.addWidget(lbl)
-    lay.addStretch(1)
-    seg, group = segmented([name for _c, name in i18n.LANGUAGES])
-    for i, (code, _n) in enumerate(i18n.LANGUAGES):
-        b = group.button(i)
-        b.setProperty("lang", code)
-        b.setChecked(code == i18n.language())
-        b.setCursor(QtCore.Qt.PointingHandCursor)
-    group.idClicked.connect(lambda i: i18n.LANGUAGES[i][0] != i18n.language() and QtCore.QTimer.singleShot(
-        0, lambda c=i18n.LANGUAGES[i][0]: on_pick(c)))
-    lay.addWidget(seg)
-    w.setToolTip(tr("Interface language"))
-    return w, group
+    btn = QtWidgets.QToolButton(parent)
+    btn.setObjectName("langChip")
+    btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+    btn.setCursor(QtCore.Qt.PointingHandCursor)
+    btn.setToolTip(LANGUAGE_TIP)
+    btn.setStyleSheet("QToolButton#langChip{background:#3a3a40;color:#e8e6e3;border:1px solid #4a4a52;"
+                      "border-radius:11px;padding:2px 8px;font-size:11px;}"
+                      "QToolButton#langChip:hover{background:#45454d;}"
+                      "QToolButton#langChip::menu-indicator{image:none;width:0;}")
+    menu = QtWidgets.QMenu(btn)
+    group = QtGui.QActionGroup(btn)
+    for code, name in i18n.LANGUAGES:
+        act = menu.addAction(name)
+        act.setCheckable(True)
+        act.setData(code)
+        group.addAction(act)
+        act.triggered.connect(lambda _c=False, c=code: c != i18n.language() and QtCore.QTimer.singleShot(
+            0, lambda: on_pick(c)))
+    btn.setMenu(menu)
+    show_language(btn)
+    return btn
 
 
-def show_language(group):
-    """Light the button of the current language (e.g. after a refused switch)."""
-    for i, (code, _n) in enumerate(i18n.LANGUAGES):
-        group.button(i).setChecked(code == i18n.language())
+def show_language(btn):
+    """Show the current language on the chip and tick it in its menu (e.g. after a refused switch)."""
+    code = i18n.language()
+    btn.setText("🌐 %s ▾" % SHORT_NAMES.get(code, code))
+    for act in btn.menu().actions():
+        act.setChecked(act.data() == code)
 
 
 def segmented(labels, parent=None):
@@ -373,13 +377,14 @@ class ToonBridgePanel(MayaQWidgetDockableMixin, QtWidgets.QWidget):
         self.blender_chip = QtWidgets.QPushButton()
         self.blender_chip.setObjectName("chip")
         self.blender_chip.clicked.connect(self.browse_blender)
-        row.addWidget(self.blender_chip, 0, QtCore.Qt.AlignTop)
-        head = QtWidgets.QVBoxLayout()
-        head.setSpacing(8)
-        head.addLayout(row)
-        self.lang_bar, self.lang_group = language_bar(self.switch_language)
-        head.addWidget(self.lang_bar)
-        return head
+        chips = QtWidgets.QHBoxLayout()
+        chips.setSpacing(6)
+        self.lang_btn = language_button(self.switch_language)
+        chips.addWidget(self.lang_btn)
+        chips.addWidget(self.blender_chip)
+        row.addLayout(chips)
+        row.setAlignment(chips, QtCore.Qt.AlignTop)
+        return row
 
     def switch_language(self, code):
         from . import menu
