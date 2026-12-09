@@ -87,6 +87,25 @@ def materials_for(names, looks):
     return mats
 
 
+def texture_exists(path):
+    """A file, or for a UDIM pattern (name.<UDIM>.png) at least one tile on disk."""
+    if path and "<UDIM>" in path:
+        import glob
+        return bool(glob.glob(path.replace("<UDIM>", "1[0-9][0-9][0-9]")))
+    return bool(path) and os.path.isfile(path)
+
+
+def load_image(path):
+    """Load a texture; a UDIM pattern becomes a tiled image (Blender finds every tile)."""
+    if "<UDIM>" not in path:
+        return bpy.data.images.load(path, check_existing=True)
+    import glob
+    first = sorted(glob.glob(path.replace("<UDIM>", "1[0-9][0-9][0-9]")))[0]
+    img = bpy.data.images.load(first, check_existing=False)
+    img.source = "TILED"
+    return img
+
+
 def textured_copy(mat, path, obj_name, posterize=False):
     """Per-object copy of a look whose base colour comes from the Maya texture.
 
@@ -100,7 +119,7 @@ def textured_copy(mat, path, obj_name, posterize=False):
     for n in list(nodes):
         if n.type == "ATTRIBUTE" and n.attribute_name == tm.COLOR_ATTR:
             img = nodes.new("ShaderNodeTexImage")
-            img.image = bpy.data.images.load(path, check_existing=True)
+            img.image = load_image(path)
             img.location = n.location
             out = img.outputs["Color"]
             if posterize:
@@ -125,9 +144,89 @@ def import_geometry(shot, shot_dir):
     return [o for o in bpy.data.objects if o not in before]
 
 
+def colour_copy(mat, rgb, name):
+    """Copy of a look with the per-object 'Maya colour' attribute replaced by a fixed colour."""
+    new = mat.copy()
+    new.name = "%s__%s" % (mat.name, name)
+    nodes, links = new.node_tree.nodes, new.node_tree.links
+    for n in list(nodes):
+        if n.type == "ATTRIBUTE" and n.attribute_name == tm.COLOR_ATTR:
+            c = nodes.new("ShaderNodeRGB")
+            c.outputs[0].default_value = (*rgb[:3], 1.0)
+            c.location = n.location
+            for link in list(n.outputs["Color"].links):
+                links.new(c.outputs[0], link.to_socket)
+            nodes.remove(n)
+    return new
+
+
+def assign_parts(ob, parts, mats, looks):
+    """One material slot per Maya shading group; faces keep Maya's order through Alembic.
+
+    Returns the look of the largest part, which drives the object's outline.
+    """
+    index = [0] * len(ob.data.polygons)
+    sizes = []
+    for slot, part in enumerate(parts):
+        look = part.get("look", DEFAULT_LOOK)
+        look = look if look in looks else DEFAULT_LOOK
+        tag = "%s_%s" % (ob.name, part.get("material", slot))
+        tex = part.get("texture")
+        if texture_exists(tex):
+            mat = textured_copy(mats[look], tex, tag, posterize=looks[look].get("type") == "pop")
+        else:
+            mat = colour_copy(mats[look], part.get("color", [0.8, 0.8, 0.8]), tag)
+        ob.data.materials.append(mat)
+        n = 0
+        for a, b in part["faces"]:
+            for f in range(a, min(b, len(index) - 1) + 1):
+                index[f] = slot
+                n += 1
+        sizes.append((n, look))
+        say("PART", ob.name, part.get("material", slot), look, n, "faces")
+    ob.data.polygons.foreach_set("material_index", index)
+    mark_same_look_seams(ob.data, index, [p.get("look", DEFAULT_LOOK) for p in parts])
+    ob.data.update()
+    return max(sizes)[1]
+
+
+def mark_same_look_seams(me, index, part_looks):
+    """Freestyle face marks where two parts with the same look meet (e.g. head and body skin).
+
+    Freestyle inks every material boundary; between two skin materials that line is a seam,
+    not a contour, so those faces are marked and the inner lineset skips them (as weld_groups does).
+    """
+    owner = {}
+    for poly in me.polygons:
+        for ek in poly.edge_keys:
+            owner.setdefault(ek, []).append(poly.index)
+    marks = [False] * len(me.polygons)
+    n = 0
+    for faces in owner.values():
+        if len(faces) == 2:
+            a, b = faces
+            if index[a] != index[b] and part_looks[index[a]] == part_looks[index[b]]:
+                marks[a] = marks[b] = True
+                n += 1
+    if not n:
+        return
+    if hasattr(me.polygons[0], "use_freestyle_mark"):        # Blender < 4.1
+        for i, m in enumerate(marks):
+            me.polygons[i].use_freestyle_mark = m
+    else:
+        attr = me.attributes.get("freestyle_face") or me.attributes.new("freestyle_face", "BOOLEAN", "FACE")
+        attr.data.foreach_set("value", marks)
+    say("SEAM", me.name, n, "same-look edges marked")
+
+
 def apply_looks(shot, imported, looks, outlines_on, hull=True):
     by_name = {o["name"]: o for o in shot["objects"]}
-    used = {by_name.get(ob.name, {}).get("look", DEFAULT_LOOK) for ob in imported if ob.type == "MESH"}
+    used = set()
+    for ob in imported:
+        if ob.type == "MESH":
+            info = by_name.get(ob.name, {})
+            used.add(info.get("look", DEFAULT_LOOK))
+            used.update(p.get("look", DEFAULT_LOOK) for p in info.get("parts", []))
     used = {u if u in looks else DEFAULT_LOOK for u in used}
     mats = materials_for(sorted(used), looks)
     scale = shot.get("settings", {}).get("outline_scale", 1.0)
@@ -142,14 +241,19 @@ def apply_looks(shot, imported, looks, outlines_on, hull=True):
             look = DEFAULT_LOOK
         ob[tm.COLOR_ATTR] = info.get("color", [0.8, 0.8, 0.8])
         ob.data.materials.clear()
-        mat = mats[look]
-        tex = info.get("texture")
-        if tex and os.path.isfile(tex):
-            mat = textured_copy(mat, tex, ob.name, posterize=looks[look].get("type") == "pop")
-        ob.data.materials.append(mat)
-        # one material for every face (Alembic face sets would add more slots)
-        for poly in ob.data.polygons:
-            poly.material_index = 0
+        parts = info.get("parts") or []
+        if parts:
+            # one mesh, several Maya materials (e.g. a metal mask combined into a skin head)
+            look = assign_parts(ob, parts, mats, looks)
+        else:
+            mat = mats[look]
+            tex = info.get("texture")
+            if texture_exists(tex):
+                mat = textured_copy(mat, tex, ob.name, posterize=looks[look].get("type") == "pop")
+            ob.data.materials.append(mat)
+            # one material for every face (Alembic face sets would add more slots)
+            for poly in ob.data.polygons:
+                poly.material_index = 0
         o = lookdefs.normalize(looks[look])["outline"]
         width = (o.get("width_cm", 0) if o.get("enabled") else 0) * convert.CM_TO_M * scale
         if outlines_on and hull and width > 0:
@@ -160,6 +264,57 @@ def apply_looks(shot, imported, looks, outlines_on, hull=True):
     missing = set(by_name) - {n for n, _ in report}
     for name in sorted(missing):
         say("WARN not found in Alembic:", name)
+
+
+def weld_groups(shot, imported, hull):
+    """Join objects tagged with the same weld group and merge their shared border vertices.
+
+    A character split into pieces (MetaHuman body + head) otherwise gets an ink line along
+    the seam, because Freestyle draws every open border. Only static meshes are joined: an
+    object whose geometry is read from the Alembic cache (it deforms) would lose its animation.
+    """
+    import bmesh
+    groups = {}
+    meshes = {ob.name: ob for ob in imported if ob.type == "MESH"}
+    for info in shot["objects"]:
+        g = info.get("weld")
+        if g and info["name"] in meshes:
+            groups.setdefault(g, []).append(meshes[info["name"]])
+    for g, obs in sorted(groups.items()):
+        if len(obs) < 2:
+            continue
+        if hull or any(m.type == "MESH_SEQUENCE_CACHE" for ob in obs for m in ob.modifiers):
+            say("WARN weld group", g, "skipped (deforming mesh or hull outlines)")
+            continue
+        target = obs[0]
+        names = "+".join(o.name for o in obs[1:])          # read before join removes them
+        with bpy.context.temp_override(active_object=target, selected_editable_objects=obs,
+                                       selected_objects=obs, object=target):
+            bpy.ops.object.join()
+        bm = bmesh.new()
+        bm.from_mesh(target.data)
+        border = [v for v in bm.verts if v.is_boundary]
+        pairs = bmesh.ops.find_doubles(bm, verts=border, dist=1e-3)["targetmap"]   # object units (cm)
+        kept = set(pairs.values())
+        bmesh.ops.weld_verts(bm, targetmap=pairs)
+        merged = len(pairs)
+        seam = {f.index for v in kept if v.is_valid for f in v.link_faces}
+        bm.to_mesh(target.data)
+        bm.free()
+        # The pieces keep their own materials, so the seam is now a material boundary.
+        # Mark its faces; the inner ink lines skip marked faces (see setup_ink_lines).
+        me = target.data
+        if hasattr(me.polygons[0], "use_freestyle_mark"):        # Blender < 4.1
+            for i in seam:
+                me.polygons[i].use_freestyle_mark = True
+        else:                                                    # a face attribute since 4.1
+            attr = me.attributes.get("freestyle_face") or me.attributes.new("freestyle_face", "BOOLEAN", "FACE")
+            marks = [False] * len(me.polygons)
+            for i in seam:
+                marks[i] = True
+            attr.data.foreach_set("value", marks)
+        me.update()
+        say("WELD", g, names, "into", target.name, merged, "verts")
 
 
 def key_matrix(ob, rows, frame):
@@ -187,35 +342,93 @@ def build_camera(shot):
     return cam
 
 
+def spot_cone(cone_deg, penumbra_deg):
+    """Maya cone + penumbra -> Blender (spot_size rad, spot_blend).
+    Positive penumbra fades outward past the cone edge, negative fades inward."""
+    if penumbra_deg >= 0:
+        size = cone_deg + 2 * penumbra_deg
+        blend = (2 * penumbra_deg / size) if size > 0 else 0.0
+    else:
+        size = cone_deg
+        blend = (2 * -penumbra_deg / size) if size > 0 else 0.0
+    return math.radians(max(1.0, min(size, 180.0))), max(0.0, min(blend, 1.0))
+
+
+def _ambient_of(lights, frame):
+    amb = [0.0, 0.0, 0.0]
+    for L in lights:
+        if L["type"] != "ambient":
+            continue
+        v = L["frames"].get(str(frame)) or next(iter(L["frames"].values()))
+        if not v.get("visible", True):
+            continue
+        col = v.get("color", L["color"])
+        amb = [a + c * v["intensity"] for a, c in zip(amb, col)]
+    return amb
+
+
+AMBIENT_KEYS = {}     # frame -> ambient fill colour, keyed onto the world after setup_world
+
+
 def build_lights(shot):
-    ambient = [0.0, 0.0, 0.0]
+    """Maya lights -> Blender lights. Every parameter is keyed per frame, so changes made in Maya
+    (colour, intensity, shadows, softness, diffuse/specular, spot cone, visibility) show up here."""
     made = []
-    for L in shot["lights"]:
+    lights = shot["lights"]
+    frames = sorted({int(f) for L in lights for f in L["frames"]})
+    AMBIENT_KEYS.clear()
+    for f in frames:
+        AMBIENT_KEYS[f] = _ambient_of(lights, f)
+    for L in lights:
         if L["type"] == "ambient":
-            first = next(iter(L["frames"].values()))
-            ambient = [a + c * first["intensity"] for a, c in zip(ambient, L["color"])]
             continue
         kind = {"directional": "SUN", "point": "POINT", "spot": "SPOT", "area": "AREA"}.get(L["type"])
         if kind is None:
             say("WARN skipped light", L["name"], L["type"])
             continue
         data = bpy.data.lights.new(L["name"], kind)
-        data.color = L["color"]
         tm.toon_light(data)
-        if kind == "SPOT":
-            data.spot_size = math.radians(min(L.get("cone_deg", 40) + 2 * max(L.get("penumbra_deg", 0), 0), 180))
-            data.spot_blend = 0.0
+        if kind == "AREA":
+            data.shape = "SQUARE"
+            data.size = 2.0 * convert.CM_TO_M        # Maya area light: 2x2 units, sized by its scale
         ob = bpy.data.objects.new(L["name"], data)
         bpy.context.scene.collection.objects.link(ob)
         for f, v in sorted(L["frames"].items(), key=lambda kv: int(kv[0])):
-            key_matrix(ob, convert.matrix(v["matrix"]), int(f))
+            f = int(f)
+            key_matrix(ob, convert.matrix(v["matrix"]), f)
+            data.color = v.get("color", L["color"])
+            data.keyframe_insert("color", frame=f)
             if kind == "SUN":
                 data.energy = convert.sun_strength(v["intensity"])
             else:
                 data.energy = convert.point_power(v["intensity"], L.get("decay", 0))
-            data.keyframe_insert("energy", frame=int(f))
+            data.keyframe_insert("energy", frame=f)
+            if "emit_diffuse" in v:
+                data.diffuse_factor = 1.0 if v["emit_diffuse"] else 0.0
+                data.specular_factor = 1.0 if v.get("emit_specular", True) else 0.0
+                data.keyframe_insert("diffuse_factor", frame=f)
+                data.keyframe_insert("specular_factor", frame=f)
+            if "shadows" in v:
+                data.use_shadow = v["shadows"]
+                data.keyframe_insert("use_shadow", frame=f)
+            if kind == "SUN" and "light_angle_deg" in v:
+                data.angle = math.radians(max(0.0, v["light_angle_deg"]))
+                data.keyframe_insert("angle", frame=f)
+            if kind in ("POINT", "SPOT") and "light_radius" in v:
+                data.shadow_soft_size = max(0.0, v["light_radius"]) * convert.CM_TO_M
+                data.keyframe_insert("shadow_soft_size", frame=f)
+            if kind == "SPOT":
+                data.spot_size, data.spot_blend = spot_cone(v.get("cone_deg", L.get("cone_deg", 40)),
+                                                            v.get("penumbra_deg", L.get("penumbra_deg", 0)))
+                data.keyframe_insert("spot_size", frame=f)
+                data.keyframe_insert("spot_blend", frame=f)
+            ob.hide_render = not v.get("visible", True)
+            ob.keyframe_insert("hide_render", frame=f)
         made.append(ob)
-        say("LIGHT", L["name"], kind)
+        first = L["frames"][min(L["frames"], key=int)]
+        say("LIGHT", L["name"], kind, "intensity %.3g" % first["intensity"],
+            "color", [round(c, 3) for c in first.get("color", L["color"])],
+            "shadows", first.get("shadows", "default"))
     if not made:
         say("WARN no lights in shot: adding a default sun")
         data = bpy.data.lights.new("default_sun", "SUN")
@@ -224,7 +437,20 @@ def build_lights(shot):
         ob = bpy.data.objects.new("default_sun", data)
         ob.rotation_euler = (math.radians(50), math.radians(10), math.radians(-35))
         bpy.context.scene.collection.objects.link(ob)
-    return ambient
+    return AMBIENT_KEYS[frames[0]] if frames else [0.0, 0.0, 0.0]
+
+
+def key_ambient(scene):
+    """Key the world's ambient fill per frame when the Maya ambient light changes over the shot."""
+    vals = list(AMBIENT_KEYS.values())
+    if len(vals) < 2 or all(v == vals[0] for v in vals):
+        return
+    node = scene.world.node_tree.nodes.get("ToonAmbient")
+    if node is None:
+        return
+    for f, amb in AMBIENT_KEYS.items():
+        node.inputs["Color"].default_value = (*amb, 1)
+        node.inputs["Color"].keyframe_insert("default_value", frame=f)
 
 
 class DeformBaker(object):
@@ -290,6 +516,7 @@ def main():
     say("IMPORTED", len(imported), "objects")
     line_mode = st.get("line_mode", "ink")       # ink | hull | both
     apply_looks(shot, imported, looks, st.get("outlines", True), hull=line_mode in ("hull", "both"))
+    weld_groups(shot, imported, hull=line_mode in ("hull", "both"))
     build_camera(shot)
     ambient = build_lights(shot)
     if not any(ambient):
@@ -301,6 +528,8 @@ def main():
     if args["preview"]:
         scene.render.resolution_percentage = 50
     tm.setup_world(scene, st.get("background", [0.92, 0.91, 0.87]), ambient)
+    if any(AMBIENT_KEYS.get(f, [0]) != [0.0, 0.0, 0.0] for f in AMBIENT_KEYS):
+        key_ambient(scene)
     if st.get("outlines", True) and line_mode in ("ink", "both"):
         px = st.get("line_px", 2.6) * st.get("outline_scale", 1.0)
         tm.setup_ink_lines(scene, bpy.context.view_layer, color=st.get("line_color", [0.07, 0.05, 0.09]),

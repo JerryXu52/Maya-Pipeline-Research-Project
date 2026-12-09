@@ -134,6 +134,38 @@ def build_look(name, look):
     links.new(base_sock, mul.inputs[0])
     links.new(ramp.outputs["Color"], mul.inputs[1])
 
+    # light colour: the lit colour divided by its brightness is the light's hue (white light -> 1,1,1).
+    # Multiplying by it makes Maya light colours (key, and ambient in the shadows) show in the render
+    # without changing the bands. `light_tint` (0..1) in a look scales the effect.
+    tint_amt = float(look.get("light_tint", lk.get("light_tint", 1.0))) if isinstance(look, dict) else 1.0
+    if tint_amt > 0:
+        eps = node("ShaderNodeMath", "TB Light value safe", -1100, 160)
+        eps.operation = "MAXIMUM"
+        eps.inputs[1].default_value = 1e-4
+        links.new(L, eps.inputs[0])
+        hue = node("ShaderNodeVectorMath", "TB Light hue", -900, 160)
+        hue.operation = "DIVIDE"
+        links.new(s2.outputs["Color"], hue.inputs[0])
+        links.new(eps.outputs[0], hue.inputs[1])
+        lit = node("ShaderNodeMath", "TB Has light", -900, 20)
+        lit.operation = "GREATER_THAN"
+        lit.inputs[1].default_value = 0.002
+        links.new(L, lit.inputs[0])
+        amt = node("ShaderNodeMath", "TB Tint amount", -700, 20)
+        amt.operation = "MULTIPLY"
+        amt.inputs[1].default_value = tint_amt
+        links.new(lit.outputs[0], amt.inputs[0])
+        tint = node("ShaderNodeMix", "TB Light tint", -700, 160)
+        tint.data_type = "RGBA"
+        tint.inputs["A"].default_value = (1, 1, 1, 1)
+        links.new(amt.outputs[0], tint.inputs["Factor"])
+        links.new(hue.outputs[0], tint.inputs["B"])
+        tinted = node("ShaderNodeVectorMath", "TB Base x Light colour", -400, 300)
+        tinted.operation = "MULTIPLY"
+        links.new(mul.outputs[0], tinted.inputs[0])
+        links.new(tint.outputs["Result"], tinted.inputs[1])
+        mul = tinted
+
     sat = node("ShaderNodeHueSaturation", "TB Saturation", -300, 400)
     sat.inputs["Saturation"].default_value = lk["saturation"]
     links.new(mul.outputs[0], sat.inputs["Color"])
@@ -318,6 +350,7 @@ def setup_world(scene, background, ambient):
     bg_cam = nodes.new("ShaderNodeBackground")
     bg_cam.inputs["Color"].default_value = (*background, 1)
     bg_amb = nodes.new("ShaderNodeBackground")
+    bg_amb.name = "ToonAmbient"
     bg_amb.inputs["Color"].default_value = (*ambient, 1)
     mix = nodes.new("ShaderNodeMixShader")
     out = nodes.new("ShaderNodeOutputWorld")
@@ -370,7 +403,11 @@ def setup_ink_lines(scene, view_layer, color=(0.07, 0.05, 0.09), outer_px=2.6, i
 
     lineset("outer", outer_px, select_silhouette=True, select_external_contour=True,
             select_border=True, select_contour=True)
-    lineset("inner", inner_px, select_crease=True, select_material_boundary=True)
+    inner = lineset("inner", inner_px, select_crease=True, select_material_boundary=True)
+    # faces marked by render.weld_groups sit on a welded seam: no inner lines there
+    inner.select_by_face_marks = True
+    inner.face_mark_negation = "EXCLUSIVE"
+    inner.face_mark_condition = "ONE"
 
 
 # ---------------------------------------------------------------- pop art / comic halftone
@@ -403,8 +440,17 @@ def misregister(path, px):
     img.pixels.foreach_get(a)
     a = a.reshape(h, w, 4)
     out = a.copy()
-    out[:, :, 0] = np.roll(np.roll(a[:, :, 0], px, axis=1), -px, axis=0)
-    out[:, :, 2] = np.roll(np.roll(a[:, :, 2], -px, axis=1), px, axis=0)
+
+    def shift(ch, dx, dy):
+        """Shift one plate by (dx, dy) pixels; the edges repeat instead of wrapping around,
+        so an object touching the bottom of the frame does not show up at the top."""
+        p = abs(dx) + abs(dy)
+        padded = np.pad(ch, p, mode="edge")
+        return padded[p - dy:p - dy + h, p - dx:p - dx + w]
+
+    # same offsets as before: red right/down, blue left/up
+    out[:, :, 0] = shift(a[:, :, 0], px, -px)
+    out[:, :, 2] = shift(a[:, :, 2], -px, px)
     img.pixels.foreach_set(out.ravel())
     img.filepath_raw = path
     img.file_format = "PNG"

@@ -101,31 +101,96 @@ def camera_data(cam, frames):
     return data
 
 
+def _visible_at(node, f):
+    """Visibility of a DAG node and all its parents at frame f."""
+    parts = node.split("|")
+    for i in range(2, len(parts) + 1):
+        n = "|".join(parts[:i])
+        if cmds.attributeQuery("visibility", node=n, exists=True) and not cmds.getAttr(n + ".visibility", time=f):
+            return False
+    return True
+
+
+def _light_frame(shape, t, kind, f):
+    """Every light parameter that changes the Blender render, at frame f (raw Maya values)."""
+    g = lambda a: cmds.getAttr(shape + "." + a, time=f)
+    has = lambda a: cmds.attributeQuery(a, node=shape, exists=True)
+    v = {
+        "matrix": cmds.getAttr(t + ".worldMatrix[0]", time=f),
+        "intensity": g("intensity"),
+        "color": list(g("color")[0]),
+        "visible": _visible_at(shape, f),
+    }
+    if kind != "ambient":
+        v["emit_diffuse"] = bool(g("emitDiffuse")) if has("emitDiffuse") else True
+        v["emit_specular"] = bool(g("emitSpecular")) if has("emitSpecular") else True
+        v["shadows"] = bool((has("useRayTraceShadows") and g("useRayTraceShadows")) or
+                            (has("useDepthMapShadows") and g("useDepthMapShadows")))
+        v["shadow_color"] = list(g("shadColor")[0]) if has("shadColor") else [0.0, 0.0, 0.0]
+    if kind == "directional" and has("lightAngle"):
+        v["light_angle_deg"] = g("lightAngle")
+    if kind in ("point", "spot") and has("lightRadius"):
+        v["light_radius"] = g("lightRadius")
+    if kind == "spot":
+        v["cone_deg"] = g("coneAngle")
+        v["penumbra_deg"] = g("penumbraAngle")
+        v["dropoff"] = g("dropoff")
+    if kind == "ambient" and has("ambientShade"):
+        v["ambient_shade"] = g("ambientShade")
+    return v
+
+
 def light_data(frames):
+    """Lights for shot.json. Every render-relevant parameter is sampled per frame, so a change made
+    in Maya (by hand or animated) reaches Blender. Lights hidden on every frame are left out."""
     out = []
     for shape in cmds.ls(lights=True, long=True) or []:
         kind = LIGHT_TYPES.get(cmds.nodeType(shape))
         t = cmds.listRelatives(shape, parent=True, fullPath=True)[0]
-        if kind is None or not cmds.ls(t, visible=True):
+        if kind is None:
             continue
+        per = {str(f): _light_frame(shape, t, kind, f) for f in frames}
+        if not any(v["visible"] for v in per.values()):
+            continue
+        first = per[str(frames[0])]
         L = {
             "name": short_name(t),
             "type": kind,
-            "color": list(cmds.getAttr(shape + ".color")[0]),
-            "frames": {},
+            "color": first["color"],          # kept for older readers; per-frame values win
+            "frames": per,
         }
         if kind in ("point", "spot", "area") and cmds.objExists(shape + ".decayRate"):
             L["decay"] = cmds.getAttr(shape + ".decayRate")
         if kind == "spot":
-            L["cone_deg"] = cmds.getAttr(shape + ".coneAngle")
-            L["penumbra_deg"] = cmds.getAttr(shape + ".penumbraAngle")
-        for f in frames:
-            L["frames"][str(f)] = {
-                "matrix": cmds.getAttr(t + ".worldMatrix[0]", time=f),
-                "intensity": cmds.getAttr(shape + ".intensity", time=f),
-            }
+            L["cone_deg"] = first["cone_deg"]
+            L["penumbra_deg"] = first["penumbra_deg"]
         out.append(L)
     return out
+
+
+def light_signature():
+    """Cheap fingerprint of every light's current state (for live light sync)."""
+    f = cmds.currentTime(q=True)
+    sig = []
+    for shape in cmds.ls(lights=True, long=True) or []:
+        kind = LIGHT_TYPES.get(cmds.nodeType(shape))
+        if kind:
+            t = cmds.listRelatives(shape, parent=True, fullPath=True)[0]
+            v = _light_frame(shape, t, kind, f)
+            sig.append((shape, json.dumps(v, sort_keys=True, default=str)))
+    return tuple(sig)
+
+
+def update_shot_lights(shot_json):
+    """Rewrite only the lights of an exported shot (geometry and camera stay). Returns the path."""
+    with open(shot_json) as fh:
+        shot = json.load(fh)
+    frames = list(range(int(shot["frame_start"]), int(shot["frame_end"]) + 1))
+    shot["lights"] = light_data(frames)
+    shot["lights_updated"] = datetime.datetime.now().isoformat(timespec="seconds")
+    with open(shot_json, "w") as fh:
+        json.dump(shot, fh, indent=1)
+    return shot_json
 
 
 BG_ATTR = "defaultRenderGlobals.toonBackground"
@@ -191,7 +256,11 @@ def export_shot(camera, start, end, shot_dir=None, settings=None, objects=None, 
             "look": looks_mod.get_look(t) or looks_mod.DEFAULT_LOOK,
             "color": looks_mod.object_color(t),
             "texture": looks_mod.object_texture(t),
+            "weld": looks_mod.get_weld_group(t),
         })
+        parts = looks_mod.material_parts(t)
+        if parts:
+            obj_info[-1]["parts"] = parts
 
     st = dict(DEFAULT_SETTINGS)
     bg = scene_background()
