@@ -39,15 +39,17 @@ EEVEE through Toon Bridge in the pop-art comic look.*
 |---|---|---|
 | **1** | **Choose a style** | Click a style card: **Pop-Art Comic**, **Cel 2D**, **Manga Ink** or **Flat 2D**. Every object gets a look at once (a name like *head* gets skin, *eye* gets eyes, *ground/floor/roof* gets ground). Change any object in the list. |
 | **2** | **Check the scene** | Runs by itself. If something is red, click **Fix all**. |
-| **3** | **Render** | Pick *This frame*, *Playback* or *Custom* and press the big **Render** button. Maya stays usable while Blender renders. |
+| **3** | **Render** | Pick *This frame*, *Playback* or *Custom* and press the big **Render** button. Maya stays usable while Blender renders. Tick **Live light sync** and the frame re-renders whenever you change a Maya light (colour, intensity, angle, shadows, cone…). |
 | ▶ | **Result** | Frames appear as they finish. **Play**, or keep *Follow the Maya timeline* on and scrub. **Show in viewport** puts the toon frames on the camera so you can scrub them in the Maya viewport. **Export MP4** writes a video (Blender's built-in encoder, nothing else to install). |
 
-Everything is also in the **Toon Bridge** menu (*Render This Frame*, *Render Shot*, a style
-switch, and *Demo Scenes*), and as a command: `toonBridge -renderShot;` /
+The small **🌐** button at the top switches the interface between English, 简体中文 and Español
+([more below](#languages-english-简体中文-español)). Everything is also in the **Toon Bridge** menu
+(*Render This Frame*, *Render Shot*, a style switch, *Language* and *Demo Scenes*), and as a command: `toonBridge -renderShot;` /
 `cmds.toonBridge(style="cel")`. Line style, colour offset, animate on twos, background
 colour and output folder are under **Advanced settings**.
 
-**Try it:** *Toon Bridge → Demo Scenes → Rooftop jump*, then press **Render**.
+**Try it:** *Toon Bridge → Play Demo* builds the rooftop scene and clicks through the panel
+with captions (about 40 s). Or open *Toon Bridge → Demo Scenes → Rooftop jump* and press **Render**.
 
 **Your own looks: the Look Editor** (*Toon Bridge → Look Editor…*, the **Edit looks…** button,
 or double-click an object in the list). Every look is an EEVEE node graph; the editor
@@ -71,7 +73,7 @@ Click the dot in an optional node's header to switch it off; the wire then bypas
 (dashed), like a muted node in Blender.
 
 **Full node graph.** Switch the editor to **Full node graph** to see and edit the *real*
-EEVEE node tree Blender builds (Pop-Art Comic: 48 nodes, 58 links), every Math node included:
+EEVEE node tree Blender builds (Pop-Art Comic: 54 nodes, 67 links), every Math node included:
 
 ![Full node graph](docs/images/node_graph.png)
 
@@ -222,7 +224,7 @@ the shot; `toon_bridge.launcher.build_command(shot_json)` gives the Blender comm
 | `mayapy tests/camera_match.py 36`: Maya Software vs Blender, same frame | **99.20%** of pixels agree on object vs background; the rest are 1-px antialiased edges ([image](docs/images/camera_match_36.png)) |
 | `mayapy tests/run_end_to_end.py --all` | 72/72 frames, 1280×720, rendered in 35 s; PASS |
 | Pre-flight test with planted problems (duplicate name, unknown look, mirrored mesh) | all found; fixes resolved name/look errors |
-| `mayapy tests/look_editor_smoke.py`: drives the Look Editor | 45/45: on-node scrub / type / settings, groups (Ctrl+G, Tab in/out, edit inside, ungroup), frames, reroutes, image path, auto-layout without overlaps, plus simple graph, ramp edits, previews; full graph: Blender's real 48-node tree, value edits, add a Mix node, Blender hides/shows its sockets when switched to Float, connect, undo/redo, save, a shot renders from the edited graph |
+| `mayapy tests/look_editor_smoke.py`: drives the Look Editor | 45/45: on-node scrub / type / settings, groups (Ctrl+G, Tab in/out, edit inside, ungroup), frames, reroutes, image path, auto-layout without overlaps, plus simple graph, ramp edits, previews; full graph: Blender's real 54-node tree, value edits, add a Mix node, Blender hides/shows its sockets when switched to Float, connect, undo/redo, save, a shot renders from the edited graph |
 | `blender -b --python tests/graph_roundtrip_blender.py` | every library look, plus a graph with a frame, a reroute and a node group: node tree → JSON → rebuilt → identical JSON |
 | `python3 -m unittest tests.test_graph_model` | node-graph editing rules: unique names, connect replaces, removing a node drops its links |
 | `python3 -m unittest tests.test_lookdefs` | every library look fits the template; old formats convert; save/load round-trips |

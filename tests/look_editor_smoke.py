@@ -125,8 +125,9 @@ ed.select_look("pop_comic")
 ed.view_group.button(1).setChecked(True)
 wait(ed.sync_job)
 g = ed.full.graph
-check("full graph: Blender's real pop_comic tree (48 nodes)", len(g["nodes"]) == 48 and len(g["links"]) == 58)
-check("full graph: every node drawn", len(ed.full.nodes) == 48)
+# 54 nodes / 67 links since the light-tint nodes (toon shader takes the light's hue)
+check("full graph: Blender's real pop_comic tree (54 nodes)", len(g["nodes"]) == 54 and len(g["links"]) == 67)
+check("full graph: every node drawn", len(ed.full.nodes) == 54)
 its = list(ed.full.nodes.values())
 overlaps = sum(1 for i, a in enumerate(its) for b in its[i + 1:]
                if a.sceneBoundingRect().adjusted(6, 2, -6, -2).intersects(b.sceneBoundingRect().adjusted(6, 2, -6, -2)))
@@ -333,6 +334,9 @@ ed.view_group.button(0).setChecked(True)
 
 if "--shot" in sys.argv:
     dst = os.path.join(REPO, sys.argv[sys.argv.index("--shot") + 1])
+    # show the look as shipped: drop the test's graph edits (the Mix node wired into the
+    # emission strength above renders the swatch black)
+    ed.looks["pop_comic"].pop("graph", None)
     ed.select_look("pop_comic")
     ed.select_node("halftone")
     ed.preview_timer.stop()
