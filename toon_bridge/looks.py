@@ -4,6 +4,7 @@ A look is stored on the mesh's transform as a string attribute `toonLook`.
 Strings survive save/reload and referencing, and are easy to query.
 """
 import json
+import re
 import os
 
 import maya.cmds as cmds
@@ -81,6 +82,32 @@ def clear(nodes=None):
     return targets
 
 
+WELD_ATTR = "toonWeldGroup"        # objects sharing a group are joined in Blender, seams welded
+
+
+def get_weld_group(transform):
+    if cmds.attributeQuery(WELD_ATTR, node=transform, exists=True):
+        return cmds.getAttr(transform + "." + WELD_ATTR) or None
+    return None
+
+
+def set_weld_group(group, nodes=None):
+    """Tag meshes that are one surface split into pieces (e.g. a MetaHuman body and head).
+
+    Blender joins each group and merges the vertices on their shared border, so the ink
+    lines do not draw the seam. Pass group=None to clear. Returns the transforms.
+    """
+    targets = mesh_transforms(nodes or cmds.ls(selection=True, long=True))
+    for t in targets:
+        if group:
+            if not cmds.attributeQuery(WELD_ATTR, node=t, exists=True):
+                cmds.addAttr(t, longName=WELD_ATTR, dataType="string")
+            cmds.setAttr(t + "." + WELD_ATTR, group, type="string")
+        elif cmds.attributeQuery(WELD_ATTR, node=t, exists=True):
+            cmds.deleteAttr(t + "." + WELD_ATTR)
+    return targets
+
+
 def objects_with_look(look):
     return [t for t in mesh_transforms() if get_look(t) == look]
 
@@ -113,10 +140,18 @@ def object_color(transform):
 
     If the toon viewport preview is on, the original shader is read instead.
     """
+    return sg_color(_object_sg(transform))
+
+
+def _object_sg(transform):
     sg = None
     if cmds.attributeQuery(PREVIEW_ORIG_ATTR, node=transform, exists=True):
         sg = cmds.getAttr(transform + "." + PREVIEW_ORIG_ATTR) or None
-    sg = sg or shading_engine(transform)
+    return sg or shading_engine(transform)
+
+
+def sg_color(sg):
+    """Colour of one shading group's shader (see object_color)."""
     if not sg:
         return [0.8, 0.8, 0.8]
     shaders = cmds.listConnections(sg + ".surfaceShader") or []
@@ -154,28 +189,40 @@ def _file_path(node):
         cands.append(cmds.getAttr(node + ".filename"))
     scene_dir = os.path.dirname(cmds.file(query=True, sceneName=True) or "")
     for c in cands:
-        if not c or "<UDIM>" in c or "<udim>" in c:
+        if not c:
             continue
-        if os.path.isfile(c):
-            return os.path.abspath(c)
-        for root in (scene_dir, os.path.join(scene_dir, "..", "sourceimages"),
+        c = c.replace("<udim>", "<UDIM>")
+        for root in ("", scene_dir, os.path.join(scene_dir, "..", "sourceimages"),
                      cmds.workspace(query=True, rootDirectory=True)):
-            p = os.path.join(root, c) if not os.path.isabs(c) else os.path.join(root, os.path.basename(c))
-            if os.path.isfile(p):
+            if not root:
+                p = c
+            else:
+                p = os.path.join(root, c) if not os.path.isabs(c) else os.path.join(root, os.path.basename(c))
+            if _exists(p):
                 return os.path.abspath(p)
     return None
+
+
+def _exists(path):
+    """A file, or for a UDIM pattern (name.<UDIM>.png) at least one tile on disk."""
+    if "<UDIM>" in path:
+        import glob
+        return bool(glob.glob(path.replace("<UDIM>", "1[0-9][0-9][0-9]")))
+    return os.path.isfile(path)
 
 
 def object_texture(transform):
     """The colour texture feeding the object's shader colour, if there is one.
 
     Follows the colour input upstream (through colour-correct or multiply
-    nodes) to the first file / aiImage node. UDIM sets are not supported.
+    nodes) to the first file / aiImage node. A UDIM set comes back as its
+    name.<UDIM>.ext pattern; Blender loads it as a tiled image.
     """
-    sg = None
-    if cmds.attributeQuery(PREVIEW_ORIG_ATTR, node=transform, exists=True):
-        sg = cmds.getAttr(transform + "." + PREVIEW_ORIG_ATTR) or None
-    sg = sg or shading_engine(transform)
+    return sg_texture(_object_sg(transform))
+
+
+def sg_texture(sg):
+    """Colour texture of one shading group's shader (see object_texture)."""
     if not sg:
         return None
     shaders = cmds.listConnections(sg + ".surfaceShader") or []
@@ -187,6 +234,10 @@ def object_texture(transform):
         src = cmds.listConnections(shader + "." + color_attr, source=True, destination=False) or []
         if not src:
             return None
+        # A file wired straight into the colour input is the colour map whatever it is named
+        # (e.g. "C_mask_TEX" on a face mask must not be mistaken for an opacity mask).
+        if cmds.nodeType(src[0]) in ("file", "aiImage") and _file_path(src[0]):
+            return _file_path(src[0])
         candidates = [src[0]] + (cmds.listHistory(src[0]) or [])
     else:
         # Unknown shader type (e.g. Arnold shader without the Arnold plug-in loaded):
@@ -212,6 +263,56 @@ def _best_color_map(files):
             continue
         scored.append((0 if any(k in key for k in IS_COLOR) else 1, path))
     return sorted(scored)[0][1] if scored else None
+
+
+_FACE_RE = re.compile(r"^(.*?)\.f\[(\d+)(?::(\d+))?\]$")
+
+
+def material_parts(transform):
+    """Face groups of a mesh that carries more than one shading group, else [].
+
+    One mesh can mix looks: e.g. a metal mask combined into a skin head. Each part is
+    {"faces": [[first, last], ...], "look", "color", "texture"}; the part's look is the
+    shading group's own toonLook attribute if it has one, else the object's look.
+    Face indices are Maya's, which the Alembic keeps in order.
+    """
+    if cmds.attributeQuery(PREVIEW_ORIG_ATTR, node=transform, exists=True) and \
+            cmds.getAttr(transform + "." + PREVIEW_ORIG_ATTR):
+        return []          # toon viewport preview has replaced the shaders: read the object only
+    shapes = cmds.listRelatives(transform, shapes=True, noIntermediate=True, fullPath=True) or []
+    if not shapes:
+        return []
+    shape = shapes[0]
+    sgs = []
+    for sg in cmds.listConnections(shape, type="shadingEngine") or []:
+        if sg not in sgs:
+            sgs.append(sg)
+    if len(sgs) < 2:
+        return []
+    names = {transform.split("|")[-1], shape.split("|")[-1], transform, shape}
+    nfaces = cmds.polyEvaluate(shape, face=True)
+    parts = []
+    for sg in sgs:
+        ranges = []
+        for m in cmds.sets(sg, q=True) or []:
+            hit = _FACE_RE.match(m)
+            if hit and hit.group(1) in names:
+                a = int(hit.group(2)); ranges.append([a, int(hit.group(3) or a)])
+            elif m in names:
+                ranges.append([0, nfaces - 1])
+        if not ranges:
+            continue
+        look = get_look(sg) if cmds.attributeQuery(LOOK_ATTR, node=sg, exists=True) else None
+        parts.append({"faces": sorted(ranges), "look": look or get_look(transform) or DEFAULT_LOOK,
+                      "color": sg_color(sg), "texture": sg_texture(sg), "material": sg})
+    return parts if len(parts) > 1 else []
+
+
+def assign_to_material(look, sg):
+    """Give one shading group its own look (for meshes that mix materials)."""
+    if not cmds.attributeQuery(LOOK_ATTR, node=sg, exists=True):
+        cmds.addAttr(sg, longName=LOOK_ATTR, dataType="string")
+    cmds.setAttr(sg + "." + LOOK_ATTR, look, type="string")
 
 
 # ---------------------------------------------------------------- viewport preview
