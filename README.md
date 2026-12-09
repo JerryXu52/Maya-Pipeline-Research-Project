@@ -103,6 +103,26 @@ in Blender's own node editor, edit `blender/look_library.blend` and tick
 
 <br clear="right">
 
+### Languages: English, 简体中文, Español
+
+Pick the language in the dropdown at the top right of the panel, or from **Toon Bridge ▸ Language**.
+The menu, the panel, the pre-flight messages and the Look Editor switch right away. The panel keeps
+your settings and the Look Editor keeps unsaved edits. Until you choose, Toon Bridge follows Maya's
+own interface language, and it remembers your choice (the `toonBridgeLanguage` preference).
+Blender's own node and socket names stay as Blender shows them.
+
+<p>
+<img src="docs/images/panel_zh_CN.png" width="300" alt="The panel in Simplified Chinese">
+<img src="docs/images/panel_es.png" width="300" alt="The panel in Spanish">
+</p>
+
+![The Look Editor in Spanish](docs/images/look_editor_es.png)
+
+The translations live in `toon_bridge/locales/zh_CN.json` and `es.json`, keyed by the English text.
+Anything missing stays in English. To add a language, add a file there and one line to
+`LANGUAGES` in `toon_bridge/i18n.py`. `python3 tests/test_i18n.py --missing` lists what still needs
+translating.
+
 ## What I set out to do
 
 My proposal ([docs/PROPOSAL.md](docs/PROPOSAL.md)) had two ideas: a
@@ -206,6 +226,8 @@ the shot; `toon_bridge.launcher.build_command(shot_json)` gives the Blender comm
 | `python3 -m unittest tests.test_graph_model` | node-graph editing rules: unique names, connect replaces, removing a node drops its links |
 | `python3 -m unittest tests.test_lookdefs` | every library look fits the template; old formats convert; save/load round-trips |
 | `mayapy tests/ui_smoke.py`: loads the plug-in and drives the real panel | 26/26: plug-in load/unload, style cards assign looks by name, per-object looks, Fix all, render a frame and a range through the background Blender job, viewer follows the timeline, image plane on the camera, Export MP4 |
+| `python3 tests/test_i18n.py` | all 312 interface strings translated into Chinese and Spanish, with the same `%d`/`%s` placeholders in the same order |
+| `mayapy tests/i18n_smoke.py --shots docs/images` | 31/31: panel and Look Editor built in each language with no English left on buttons; a rebuilt panel keeps the frame range, quality and advanced settings; the Look Editor keeps unsaved edits |
 | `mayapy demo/make_video.py` | renders the shot 3 ways (Maya Software, hull, ink) and builds the demo video |
 
 ![Camera match](docs/images/camera_match_36.png)
@@ -305,13 +327,15 @@ plug-ins/      toonBridge.py: the Maya plug-in (menu, toonBridge command)
 toon_bridge/   Maya package: ui.py (panel), look_editor.py (Look Editor), graph_editor.py (full node
                editor), graph_model.py, node_catalog.json, lookdefs.py (the look template), menu.py,
                styles.py, looks.py, preflight.py,
-               exporter.py, launcher.py, convert.py, icons/
+               exporter.py, launcher.py, convert.py, icons/,
+               i18n.py + locales/ (interface text in 简体中文 and Español)
 blender/       render.py, toon_materials.py, build_library.py, looks.json, look_library.blend,
                encode_video.py (MP4), style_thumbs.py (style-card images), preview_look.py,
                node_graph.py (node tree <-> JSON), graph_sync.py, preview_scene.py, make_node_catalog.py
 demo/          make_demo_scene.py, toon_demo.ma, make_video.py,
                make_presentation_scene.py, presentation.ma, prerender_presentation.py, textures/
-tests/         test_convert.py, light_match_blender.py, camera_match.py, run_end_to_end.py, ui_smoke.py, stress_scenes.py
+tests/         test_convert.py, light_match_blender.py, camera_match.py, run_end_to_end.py, ui_smoke.py, stress_scenes.py,
+               test_i18n.py, i18n_smoke.py
 docs/          HOW_IT_WORKS.md, PROPOSAL.md (original), images/, video/
 drag_into_maya.py   installer
 ```
